@@ -1,0 +1,44 @@
+{
+  "connection": {
+    "server": "http://127.0.0.1:3773"
+  },
+  "skillHomes": [
+    "~/.codex",
+    "~/.codex-alberto",
+    "~/.claude",
+    "~/.claude-eva",
+    "~/.claude-willa"
+  ],
+  "projects": {
+    "widget": {
+      "baseProject": "~/Videos/widget/WidgetControl",
+      "repositories": [
+        "~/Videos/widget/WidgetControl",
+        "~/Videos/widget/WidgetAutonomy"
+      ],
+      "basePrompt": "understand project",
+      "bases": {
+        "XL": "xl_base",
+        "ES": "es_base",
+        "BIZ": "biz_base",
+        "AD": "ad_base",
+        "SL": "sl_base",
+        "DS": "ds_base"
+      },
+      "issuePrefixes": {
+        "WidgetRobotics/WidgetAutonomy": "a",
+        "WidgetRobotics/WidgetControl": "c"
+      },
+      "naming": "lowercase; closest explicit epic prefix, otherwise one relevant keyword; append fixed model suffix; see references/widget.md"
+    }
+  },
+  "upstream": {
+    "checkout": "~/t3code-custom",
+    "repository": "pingdotgg/t3code",
+    "remote": "upstream",
+    "deployedRef": "custom-stable",
+    "reviewModel": "sol",
+    "otherDeployments": [],
+    "customizationsFile": "~/t3-workflows/customizations.json"
+  }
+}
