@@ -25,7 +25,13 @@ the managed worker tools below, never `delegate_task` or an unmanaged session.
    computer's `projectId`: the server picks the computer with the most room
    that has the project, and the result names it in `computer`. Give
    `environmentId` (an ID or label) only when the user named a computer or the
-   work needs one, for its data or its hardware.
+   work needs one, for its data or its hardware. When a start or fork would
+   land on a computer short of room (under the minimum, a session killed there
+   for memory recently, or it did not answer), nothing starts: the result has
+   `started: false`, `shortOfRoom` naming the computer with room instead, and
+   one line per computer in `computers`. Decide from those numbers: name the
+   roomy computer, omit `environmentId`, wait, or repeat the same call with
+   `startAnyway: true` when the work must run there.
 4. **Prompt.** Assign a whole outcome, not single steps: "review, attempt and
    verify R1a" is one assignment and one report. Keep the task intact, with issue
    repository/number, acceptance criteria and the user's constraints, and give the
@@ -63,6 +69,9 @@ no owner ID or mode fields.
 [selection-policy.md](references/selection-policy.md).
 
 **Fork:** plan it, then pass the printed JSON unchanged to `t3_worker_spawn`.
+A fork runs on your computer (or `--environment`); when that computer is short
+of room it returns `started: false` with the numbers, as above: start a fresh
+worker elsewhere instead, or add `"startAnyway": true` to the same input.
 
 ```bash
 t3w fork --project /absolute/path/to/project \
