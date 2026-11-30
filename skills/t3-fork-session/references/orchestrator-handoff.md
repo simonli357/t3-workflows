@@ -53,9 +53,11 @@ T3 starts the successor itself: never create a competing one.
 Results: `completed` means the workers moved and the successor's first turn is
 queued, not that it ran. Check `startupState` and `startupError`; on a startup
 failure resume that same session, never start another successor. `queued` means
-this session is still busy. `error` keeps the old ownership: fix the cause and
-retry the identical input and ID. `t3_orchestrator_handoff_status` inspects a
-handoff, or cancels it before ownership moves.
+this session is still busy. `error` may have moved some workers already: fix the
+cause and retry the identical input and ID, or cancel it.
+`t3_orchestrator_handoff_status` inspects a handoff; `cancel=true` stops one that
+has not completed and gives every worker back to this session, so ownership
+changes work again. If it names workers it could not return yet, call it again.
 
 Afterwards the workers and their future reports belong to the successor. Do not
 forward stray messages to it or to past masters. If the user gives this session
