@@ -12,16 +12,17 @@ test("report stats rank masters and their busiest workers, counting digests sepa
     { id: "report:a:2", worker_id: "a", target_id: "m", kind: "done" },
     { id: "report:b:1", worker_id: "b", target_id: "m", kind: "blocked" },
     { id: "report:b:2", worker_id: "b", target_id: "m", kind: "review" },
+    { id: "report:b:3", worker_id: "b", target_id: "m", kind: "note" },
     { id: "notice:x:terminal", worker_id: "b", target_id: "m", kind: "notice" },
     { id: "digest:m:report:a:1", worker_id: "a", target_id: "m", kind: "done" },
     { id: "report:c:1", worker_id: "c", target_id: "n", kind: "done" },
   ];
   const [first, second] = summarize(rows, new Map([["m", "sim master"], ["a", "worker_a"]]), 2);
   assert.deepEqual(
-    { master: first.master, reports: first.reports, perHour: first.perHour, done: first.done, review: first.review, blocked: first.blocked, notices: first.notices, digests: first.digests },
-    { master: "sim master", reports: 5, perHour: 2.5, done: 2, review: 1, blocked: 1, notices: 1, digests: 1 },
+    { master: first.master, reports: first.reports, perHour: first.perHour, done: first.done, review: first.review, blocked: first.blocked, notes: first.notes, notices: first.notices, digests: first.digests },
+    { master: "sim master", reports: 6, perHour: 3, done: 2, review: 1, blocked: 1, notes: 1, notices: 1, digests: 1 },
   );
-  assert.deepEqual(first.busiestWorkers, [{ worker: "b", reports: 3 }, { worker: "worker_a", reports: 2 }]);
+  assert.deepEqual(first.busiestWorkers, [{ worker: "b", reports: 4 }, { worker: "worker_a", reports: 2 }]);
   assert.equal(second.master, "n");
 });
 

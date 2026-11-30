@@ -86,9 +86,10 @@
         "79ba0c50",
         "5cc2e4d38",
         "c776dc596",
-        "952b8007e"
+        "952b8007e",
+        "4c2ee328ff"
       ],
-      "requirement": "Workers explicitly report assignment done or genuinely blocked through authenticated t3_worker_report; turn endings/progress/restarts alone do not notify. Preserve direct-input ownership, durable deduplicated reports, and disabled notifications. Runtime failures/input requests remain automatic. Masters review latest output/evidence and give an actionable disposition without acknowledgment chatter.",
+      "requirement": "Workers explicitly report assignment done or genuinely blocked through authenticated t3_worker_report; turn endings/progress/restarts alone do not notify. A note outcome passes the current master something to act on mid-assignment, follows ownership like other reports, and leaves the assignment open. Preserve direct-input ownership, durable deduplicated reports, and disabled notifications. Runtime failures/input requests remain automatic. Masters review latest output/evidence and give an actionable disposition without acknowledgment chatter.",
       "upstreamDisposition": "Audit native/app-owned task reporting separately from custom forked workers."
     },
     {
