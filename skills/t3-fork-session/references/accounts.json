@@ -13,7 +13,8 @@
       "base": "es_base",
       "models": [
         "opus",
-        "sonnet"
+        "sonnet",
+        "fable"
       ]
     },
     "ARA": {
@@ -21,7 +22,8 @@
       "base": "ara_base",
       "models": [
         "opus",
-        "sonnet"
+        "sonnet",
+        "fable"
       ]
     },
     "XY": {
@@ -29,7 +31,8 @@
       "base": "xy_base",
       "models": [
         "opus",
-        "sonnet"
+        "sonnet",
+        "fable"
       ]
     },
     "AC": {
@@ -37,7 +40,8 @@
       "base": "ac_base",
       "models": [
         "opus",
-        "sonnet"
+        "sonnet",
+        "fable"
       ]
     },
     "AD": {
@@ -84,6 +88,11 @@
       "slug": "claude-sonnet-5-5",
       "option": "effort",
       "effort": "max"
+    },
+    "fable": {
+      "slug": "claude-fable-5-2",
+      "option": "effort",
+      "effort": "high"
     },
     "flash": {
       "slug": "deepseek-flash",
