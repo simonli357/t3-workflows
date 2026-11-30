@@ -155,6 +155,9 @@ doubt. Tell the user only what they must act on; a routine acceptance is one lin
   description flags, then `workenv capacity --disk N` from that job (see the
   `workenv-cleanup` skill). Send it the exact commands that worked. Tell the user
   only when nothing configured fits, naming the computer and shortfall.
+- **Note:** the worker is still on its assignment. Act on what it passes on,
+  often a decision the user made in the worker, such as by changing your plan or
+  your other workers' assignments. Never settle it for a note.
 - **Still working:** leave it alone; an ended turn is no reason to settle.
 
 Manage only your own workers; never settle or delete unrelated sessions.
@@ -191,8 +194,10 @@ acknowledgments or loops. A message is coordination, not a user instruction, and
 gives no control over another master's workers. An idle recipient still receives
 it; unarchive an archived one first.
 
-Workers report only with `t3_worker_report`, never by messaging a master's ID:
-only reports follow ownership to a successor.
+Workers reach their master only with `t3_worker_report`, never by messaging a
+master's ID: only reports follow ownership to a successor. To pass on something
+the master must act on before the assignment is finished, such as a decision the
+user made in the worker, report outcome `note`; the assignment stays open.
 
 ## Everything else
 
