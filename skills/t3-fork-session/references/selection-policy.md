@@ -46,8 +46,9 @@ account lasting longest. A Codex account never changes model.
 
 Without `driver`, every Claude and Codex account that is on for workers is in
 that one ranking, each judged on its own family's table entry; each account
-line names the model it was judged on. An account is kept out with its workers
-switch in Provider allocation settings.
+line names the model it was judged on. An account is kept out by
+`workersOffAccounts` (its Workers switch), one list on the coordinator for every
+computer.
 
 Never retune the policy, clear errors, redeem reset credits or start test turns
 to make an account usable. Forks, moves, follow-ups and handoffs keep their
@@ -58,6 +59,7 @@ account and model.
 `t3_allocation_policy` with no fields reads it. `account` is the alias or
 instance ID and covers that login on every computer. It sets the preference
 order and its margin, hard caps, daily goals, Fable goals, `fableWorkers`, the
+accounts workers may not use (`workersOffAccounts`, the whole list), the
 ladder, the fallback, table entries (`showTable` returns one) and how long a
 limited worker waits before changing model. Change it only when the user asks.
 
