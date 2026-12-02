@@ -103,7 +103,8 @@ A standing preference is set once with `t3_allocation_policy`, never per start.
 
 The account furthest behind its daily goal (`setGoals`; on its Fable limit, its
 Fable goal `setFableGoals`) wins; between close ones, the order decides. A pinned account over its goal still starts. "Never XL"
-is that account's workers switch in Settings; ask the user.
+is `workersOffAccounts`, the whole list of accounts workers may not use (each account's Workers
+switch): read the policy and add XL.
 
 ## Send a correction
 
