@@ -68,7 +68,7 @@ leftover marker is refused for inspection.
 
 Run `t3w update` and then `t3w install-schedule --clis` on each computer. This schedules
 `t3w update-clis` for Sunday at 10 am local time, with catch-up after downtime and
-up to ten minutes of jitter on Linux. The upstream review has its own schedule.
+up to ten minutes of jitter on Linux. The upstream update has its own schedule.
 
 The job checks native Claude Code and Antigravity in `~/.local/bin` and global npm
 Codex against the publishers' latest releases. It runs their installers only for
@@ -78,15 +78,40 @@ The job never restarts T3 or stops sessions. Only failures notify the desktop.
 Inspect `journalctl --user -u t3-cli-update` on Linux or the `t3-cli-update`
 task in Windows Task Scheduler. Run `t3w update-clis` for a manual check.
 
-## Weekly upstream review
+## Weekly upstream update
 
-Release from the fork’s `main`. Fetch official stable, main and nightly changes weekly as review material. The report recommends individual changes to take, defer or skip; the user chooses which ones to integrate. Backport selected changes and test them against our custom behavior and existing phone/desktop clients before deployment. Reviewing nightly changes does not authorize switching the installed build to nightly. Stable-base upgrades are separate, explicit decisions.
+`t3w install-schedule` (on one Linux coordinator) installs the `t3-upstream-update` timer:
+Mondays at 10:00 local time, with catch-up after downtime. Each run takes the newest upstream
+stable release and our patch series: the branches on `upstream.patchRemote` (a private
+repository) listed in `upstream.series`, applied in that order, each based on an upstream stable
+tag. `patches/v*` means the newest `patches/vX.Y.Z`, which is based on tag vX.Y.Z; a feature
+series may keep its own branch. The run replays every series onto the new tag one patch at a
+time, so a conflict names its patch and branch, and every conflicting patch is listed.
 
-`t3w check-upstream` fetches upstream and collects release notes, new commits, patch-equivalent changes, customization metadata, and the live local environment version. `--review` runs the configured Codex reviewer read-only and writes `~/.local/state/t3-workflows/upstream/latest.md`, then notifies the desktop. It never merges or deploys. The review cursor advances only after a successful report. A failed run keeps its evidence and retries through systemd; a lock prevents overlapping reviews. Inspect the PID in a stale lock before removing it after an interrupted run.
+It then runs upstream's `vp run check:changed <tag>` (lint, typecheck, knip and the tests beside
+every changed file, so our patches' own tests run too) and builds the Linux and Windows runtimes
+with upstream's release scripts, with the resource monitor from upstream's checked release
+archives. The Linux runtime starts in the trial sandbox on a snapshot of this computer's
+`state.sqlite`. The Windows one starts on the computer in `upstream.windows`, in a job there, on a
+snapshot of its data with the trial's isolation, and is then stopped. Stock upstream refuses the
+fork's database, so until the switch `upstream.carryOver` (`BRANCH:FILE` on the patch remote)
+names the SQL that prepares both copies the way the switch will. Each large copy first checks the
+free disk space.
 
-`t3w install-schedule` installs a Monday 10:00 local-time user timer, with up to ten minutes jitter and catch-up after downtime. Run it on one coordinator only. Configure `upstream.remoteEnvironments` with trusted SSH aliases and `t3w environment` commands to inspect other machines on each run. Offline environments are reported as unavailable; any timestamped installation records are kept distinct from live observations. Native phone app version is not inferred from server version. `t3w check-upstream --review --force` requests an immediate review; normal scheduled runs skip if successfully reviewed within six days.
+When everything passes, the first series, rebased, is pushed as `patches/v<new>`. Only with
+`upstream.release: true` does the run then call `t3w release --line v2 --prebuilt-runtime` on each
+of `upstream.computers` in order; on Windows it runs as an interactive scheduled task.
+`"dry-run"` runs `t3w release --dry-run` there instead. The release stays off until the three
+computers switch to the new setup.
 
-Use this package’s `customizations.json` (configured by `upstream.customizationsFile`) to record the supported behavior, upstream replacements and adapted-backport commits. Git ancestry alone cannot identify manually ported features. Update deployment records whenever a build is actually activated.
+The first failure stops the run: nothing is pushed or installed. A critical desktop notification
+names the failing step, or each conflicting patch with its files, and
+`~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the details and the conflict
+diffs. A run whose series and release already passed does nothing. `t3w release weekly --force`
+reruns it, and `--onto REF` tries another target without pushing. Logs are in
+`journalctl --user -u t3-upstream-update`.
+
+`customizations.json` remains the fork's feature ledger for the parity check.
 
 To work across machines, link their T3 servers once with `t3w peer link SSH_ALIAS --local-url URL --remote-url URL` (tailnet-only HTTPS addresses, for example Tailscale Serve). Masters can then spawn and manage workers and message sessions on the other machine; see the skill's linked-environments section. `t3w peer check` retests both directions. The scripts read the server's orchestration protocol from `/.well-known/t3/environment`: on T3 V2 the servers hold the links themselves (`t3w peer link ... [--access read-only|approval-required|auto-accept-edits|auto|full-access]`, default full-access, applied on both sides; peer requests such as placement advice, remote workers and moves need a full-access link; `peer list` shows each link's status and expiry), and `--environment NAME` workers and moves are planned through the local server, which resolves the other computer's checkout of a project from its repository. A V1 server keeps the bearer tokens in `peer-environments.bin`; a V1 and a V2 server cannot be linked to each other.
 

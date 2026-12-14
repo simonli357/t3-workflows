@@ -1157,7 +1157,7 @@ def parser():
     p.add_argument('--native-upgrade', action='store_true',
                    help='Allow the V2 build to replace changed native sidecars in the staging copy')
     p.add_argument('--prebuilt-runtime',
-                   help='Stage an already-built runtime directory instead of building (switchover only)')
+                   help='Stage an already-built runtime directory instead of building (switchover or --line v2)')
     p.add_argument('--rollback', action='store_true',
                    help='Switchover only: restart the retained custom runtime; V2 writes stay in statev2')
     p.add_argument('--desktop', default=str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Programs/t3code/T3 Code (Alpha).exe'))
@@ -1175,8 +1175,8 @@ def main(argv=None):
     if args.mode == 'switchover' and args.line != 'v2':
         args.line = 'v2'
         args.ref = args.ref if args.ref != 'origin/main' else V2_LINE
-    if args.prebuilt_runtime and args.mode != 'switchover':
-        raise RuntimeError('--prebuilt-runtime only applies to switchover')
+    if args.prebuilt_runtime and args.mode != 'switchover' and args.line != 'v2':
+        raise RuntimeError('--prebuilt-runtime only applies to switchover and V2 releases')
     if args.rollback and args.mode != 'switchover':
         raise RuntimeError('--rollback only applies to switchover')
     thresholds = [args.migration_seconds, args.ready_seconds, args.health_seconds, args.stall_ms,
@@ -1214,8 +1214,10 @@ def main(argv=None):
                 'windows': 'In signed-in desktop PowerShell: node "$HOME\\t3-workflows\\bin\\t3w.mjs" release switchover'}, indent=2))
             check_claim(home)
             return
+        staged = prebuilt_runtime(args.prebuilt_runtime) if args.prebuilt_runtime else None
         print(json.dumps({'command': 't3w release', 'ref': args.ref, 'home': str(home),
-            'steps': ['fetch fork main; pin commit; build web/server/build-exe with Node 26.8.2',
+            'steps': [f"stage the checked runtime {staged['runtime']} ({staged['version']}, {staged['commit'][:12]})"
+                      if staged else 'fetch fork main; pin commit; build web/server/build-exe with Node 26.8.2',
                       f'VACUUM INTO job copy if migrations pending; refuse failure or >{args.migration_seconds}s; delete copy',
                       'lock runtime/t3w-deploy/host.lock; refuse unfinished deployment claims',
                       'stage a new version; stop t3code.service then app-t3code-agents.slice; switch; start' if not WINDOWS else 'interactive desktop: captured PID close; swap repacked server.asar/app.asar; start',
@@ -1274,7 +1276,7 @@ def main(argv=None):
         job.mkdir(mode=0o700)
         print('Release work and result: ' + str(job), flush=True)
         before = ledger(home / 'userdata/state.sqlite')
-        built = build(args, job)
+        built = prebuilt_runtime(args.prebuilt_runtime) if args.prebuilt_runtime else build(args, job)
         rehearsal = rehearse(built, home / 'userdata/state.sqlite', job, args.migration_seconds)
         rehearsal['before'] = before
         save(job / 'rehearsal.json', rehearsal)

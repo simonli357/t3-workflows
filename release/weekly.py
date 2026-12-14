@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Weekly upstream update: newest upstream stable release plus our patch series.
+
+The series are branches on upstream.patchRemote, listed in upstream.series and applied in that
+order; each is based on an upstream stable tag. "patches/v*" means the newest patches/vX.Y.Z,
+which is based on tag vX.Y.Z. Each run rebases them onto the newest stable tag one patch at a
+time, so a conflict names its patch (every conflicting patch is listed); runs upstream's checks
+for the changed areas, which include our patches' tests; builds the Linux and Windows runtimes
+with the patched web client the way upstream's release does; starts the Linux runtime in the
+trial sandbox on a copy of this computer's data and the Windows runtime on the Windows computer
+on a copy of its data. A failure stops the run, changes nothing on any computer and notifies.
+When everything passes it pushes the rebased first series as patches/v<new> and, only when
+upstream.release is true, releases with `t3w release` on every computer ("dry-run" runs
+`t3w release --dry-run` there instead).
+"""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import time
+import traceback
+import uuid
+
+from release import GIB, clean_env, node26, read, required_node, save, vacuum
+from trial import carry_over as carry
+
+HERE = Path(__file__).resolve().parent
+TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
+CONFIG = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
+
+
+class Stop(Exception):
+    """A failed step; the message is the notification."""
+
+
+def log(message):
+    print(time.strftime('%H:%M:%S ') + message, flush=True)
+
+
+def run(args, *, cwd=None, env=None, timeout=1800, check=True):
+    """Run a step; output goes to the journal, and a failure stops with its last lines."""
+    args = [str(a) for a in args]
+    log('+ ' + shlex.join(args))
+    result = subprocess.run(args, cwd=cwd, env=env, timeout=timeout, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    print(result.stdout, end='', flush=True)
+    if check and result.returncode:
+        tail = '\n'.join(result.stdout.strip().splitlines()[-25:])
+        raise Stop(f'{shlex.join(args[:4])} failed (exit {result.returncode}):\n{tail}')
+    return result.stdout.strip()
+
+
+def version(name):
+    return tuple(int(n) for n in re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', name).groups())
+
+
+def ssh(host, command, **kwargs):
+    return run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', host, command], **kwargs)
+
+
+def remote_job(computer, name):
+    workenv = 'cmd /d /c workenv.cmd' if computer.get('windows') else 'workenv'
+    out = ssh(computer['ssh'], f'{workenv} job --session {uuid.uuid4()} --cwd "{computer["repo"]}" --format json'
+              f' --name "{name}" --summary "Holds one weekly T3 update step on this computer."'
+              ' --description "Created by the t3-workflows weekly upstream update to copy, start or release one'
+              ' patched upstream runtime; nothing in it is needed once that step has finished." --issue none')
+    return json.loads(out[out.index('{'):])['root']
+
+
+def branches(git, patch_remote, names):
+    """Each series is a branch on the patch remote, based on an upstream stable tag. A name ending in /v*
+    means the newest such versioned branch, named after its base tag: patches/v* is patches/v0.1.16."""
+    heads = {ref[len('refs/heads/'):]: sha for sha, ref in
+             (line.split('\t') for line in run(['git', 'ls-remote', '--heads', patch_remote]).splitlines())}
+    found = []
+    for name in names:
+        prefix = name[:-2] if name.endswith('/v*') else None  # 'patches/v*' -> 'patches/'
+        if prefix:
+            tagged = [(version(b[len(prefix):]), b) for b in heads
+                      if b.startswith(prefix) and re.fullmatch(r'v\d+\.\d+\.\d+', b[len(prefix):])]
+            if not tagged:
+                raise Stop(f'No {prefix}vX.Y.Z branch on {patch_remote}')
+            branch = max(tagged)[1]
+        elif name in heads:
+            branch = name
+        else:
+            raise Stop(f'No branch {name} on {patch_remote}')
+        git('fetch', '--quiet', patch_remote, f'refs/heads/{branch}')
+        head = git('rev-parse', 'FETCH_HEAD')
+        if head != heads[branch]:
+            raise Stop(f'{branch} moved during the run; the next run takes it')
+        base = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', '*-*', head)
+        if prefix and base != branch[len(prefix):]:
+            raise Stop(f'{branch} is not based on upstream tag {branch[len(prefix):]}')
+        found.append({'branch': branch, 'base': base, 'head': head, 'versioned': bool(prefix)})
+    return found
+
+
+def rebase(src, parts, target, target_name, report):
+    """Replay each series onto the target in order, one patch at a time. A conflict names its patch; the run
+    skips it to find every other conflicting patch too, then stops."""
+    git = lambda *a, check=True: run(['git', '-C', src, *a], check=check)
+    report['patches'] = [f"{p['branch']}: {line}" for p in parts
+                         for line in git('log', '--reverse', '--format=%h %s', f"{p['base']}..{p['head']}").splitlines()]
+    conflicts = []
+    for i, part in enumerate(parts):
+        step = subprocess.run(['git', '-C', src, 'rebase', '--onto', git('rev-parse', 'HEAD'), part['base'], part['head']],
+                              capture_output=True, text=True)
+        while step.returncode and git('rev-parse', '-q', '--verify', 'REBASE_HEAD', check=False):
+            conflicts.append({'branch': part['branch'], 'patch': git('log', '-1', '--format=%h %s', 'REBASE_HEAD'),
+                              'files': git('diff', '--name-only', '--diff-filter=U').splitlines(),
+                              'diff': '\n'.join(git('diff', check=False).splitlines()[:300])})
+            step = subprocess.run(['git', '-C', src, 'rebase', '--skip'], capture_output=True, text=True)
+        if step.returncode:
+            raise Stop(f"Rebasing {part['branch']} failed:\n{(step.stdout + step.stderr)[-1500:]}")
+        if i == 0:
+            report['firstTip'] = git('rev-parse', 'HEAD')  # the first series alone, which a pass pushes
+    if conflicts:
+        report['conflicts'] = conflicts
+        raise Stop('\n'.join(f"Patch {c['patch']} ({c['branch']}) no longer applies to {target_name}. "
+                             f"Conflicts in: {', '.join(c['files'])}" for c in conflicts))
+    report['rebased'] = git('log', '--reverse', '--format=%h %s', f'{target}..HEAD').splitlines()
+
+
+def build(src, job, env, ver, release_tag):
+    """Upstream's own release steps (release.yml, release-desktop.yml) for linux-x64 and win32-x64."""
+    out, official = job / 'outputs/runtimes', job / 'downloads/official'
+    shutil.copyfile(src / '.env.example', src / '.env')  # the public T3 Connect values official builds bake in
+    run(['node', 'scripts/update-release-package-versions.ts', ver], cwd=src, env=env)
+    run(['vp', 'run', '--filter', 't3', 'build'], cwd=src, env=env)
+    run(['node', 'scripts/apply-web-brand-assets.ts', 'production', 'apps/server/dist/client'], cwd=src, env=env)
+    # Our patches do not touch the native resource monitor: take it from upstream's checked release archives.
+    official.mkdir(parents=True)
+    names = [f't3-{release_tag[1:]}-linux-x64.tar.gz', f't3-{release_tag[1:]}-win32-x64.zip']
+    run(['gh', 'release', 'download', release_tag, '-R', 'pingdotgg/t3code', '-D', official,
+         '-p', 'SHA256SUMS', *[a for n in names for a in ('-p', n)]], env=env)
+    sums = {line.split()[-1]: line.split()[0] for line in (official / 'SHA256SUMS').read_text().splitlines() if line.strip()}
+    run(['sh', '-c', ' && '.join(f'echo "{sums[n]}  {n}" | sha256sum -c -' for n in names)], cwd=official)
+    run(['tar', '-xzf', names[0], '-C', official], cwd=official)
+    run(['unzip', '-q', names[1], '-d', official], cwd=official)
+    archives = {}
+    for platform, key, ext in (('linux', 'linux-x64', 'tar.gz'), ('win', 'win32-x64', 'zip')):
+        monitor = official / f't3-{release_tag[1:]}-{key}/resource-monitor'
+        # Each build-exe empties dist-exe, so pack each platform right after building it.
+        run(['node', 'apps/server/scripts/cli.ts', 'build-exe', '--verbose',
+             *(['--target', 'win-x64'] if platform == 'win' else [])], cwd=src, env=env)
+        run(['node', 'scripts/build-cli-archive.ts', '--platform', platform, '--arch', 'x64', '--version', ver,
+             '--resource-monitor-dir', monitor, '--output-dir', out], cwd=src, env=env)
+        archives[platform] = out / f't3-{ver}-{key}.{ext}'
+    run(['node', 'scripts/smoke-cli-archive.ts', '--archive', archives['linux'], '--expect-version', ver], cwd=src, env=env)
+    return archives
+
+
+def runtime_dir(archive, root, manifest):
+    """The trial and `t3w release --prebuilt-runtime` take an unpacked runtime with a package.json."""
+    root.mkdir(parents=True)
+    with tarfile.open(archive) as bundle:
+        bundle.extractall(root, filter='tar')
+    runtime = next(root.iterdir())
+    save(runtime / 'package.json', manifest)
+    return runtime
+
+
+def room(job, need, what):
+    """Other work shares this disk: check right before each large copy instead of filling it for everyone."""
+    free = shutil.disk_usage(job).free
+    if free < need + 10 * GIB:
+        raise Stop(f'Not enough disk for {what}: {free / GIB:.0f} GiB free, {need / GIB + 10:.0f} GiB needed')
+
+
+def trial(job, runtime, report, carry_over):
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    # The trial starts from state.sqlite alone, so its source is one consistent snapshot of that file,
+    # not the whole live home (logs, session moves, old copies), which would double the disk it needs.
+    live = Path.home() / '.t3/userdata/state.sqlite'
+    room(job, live.stat().st_size, 'a snapshot of ' + str(live))
+    source = job / 'trial-source'
+    log(f'Snapshot of {live}')
+    vacuum(live, source / 'userdata/state.sqlite')
+    size = (source / 'userdata/state.sqlite').stat().st_size
+    room(job, 2 * size, 'the trial copies')
+    run([*TRIAL, 'prepare', '--job', job, '--source-home', source, '--runtime', runtime,
+         '--port', port], timeout=3600)
+    config = read(job / 'trial/trial.json')
+    # The trial keeps an input copy only for `trial verify`, which this check does not run.
+    (Path(config['generation']) / 'input/userdata/state.sqlite').unlink()
+    if carry_over:
+        room(job, size, 'the V2 copy')
+        # Until the computers switch, the copy is the fork's database, which stock upstream refuses.
+        # Prepare its V2 copy as the switch will: upstream's own snapshot, then the carry-over SQL.
+        log('Preparing the trial copy with ' + carry_over.name)
+        carry(Path(config['home']) / 'userdata', carry_over.read_text())
+    try:
+        started = run([*TRIAL, 'start', '--job', job], timeout=1200)
+        report['trial'] = json.loads(started[started.index('{'):])
+        if not report['trial'].get('healthy'):
+            raise Stop('The Linux runtime did not become healthy in the trial sandbox')
+    finally:
+        run([*TRIAL, 'stop', '--job', job], check=False)
+    # Passed: the copies of this computer's data are no longer needed. A failed trial keeps them for inspection.
+    shutil.rmtree(job / 'trial')
+    shutil.rmtree(source)
+
+
+def windows(computer, archive, ver, report, carry_over):
+    root = remote_job(computer, 'T3 weekly update Windows check')
+    host = computer['ssh']
+    files = [HERE / n for n in ('release.py', 'repack.py', 'trial.py', 'windows_check.py')] + [archive]
+    run(['scp', '-q', '-o', 'BatchMode=yes', *files, *([carry_over] if carry_over else []),
+         f'{host}:{root.replace(chr(92), "/")}/'], timeout=1800)
+    out = ssh(host, f'cd /d "{root}" && py -3 -B windows_check.py --archive "{archive.name}" --version {ver}'
+              + (f' --carry-over {carry_over.name}' if carry_over else ''), timeout=2400, check=False)
+    report['windows'] = {'host': host, 'job': root, 'output': out[-3000:]}
+    if '"healthy": true' not in out:
+        raise Stop(f'The Windows runtime did not start on {host} (job {root}):\n' + out[-1500:])
+
+
+def release(cfg, archives, runtimes, dry_run, report):
+    """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
+    extra = ['--dry-run'] if dry_run else []
+    report['release'] = []
+    for computer in cfg['computers']:
+        name = computer['name']
+        if not computer.get('ssh'):
+            run([sys.executable, HERE / 'release.py', '--line', 'v2', '--prebuilt-runtime', runtimes['linux'], *extra],
+                timeout=7200)
+        elif not computer.get('windows'):
+            root = remote_job(computer, 'T3 weekly update release')
+            run(['scp', '-q', '-o', 'BatchMode=yes', archives['linux'], runtimes['linux'] / 'package.json',
+                 f'{computer["ssh"]}:{root}/'], timeout=1800)
+            folder = runtimes['linux'].name
+            ssh(computer['ssh'], f'cd {root} && tar -xzf {archives["linux"].name} && mv package.json {folder}/ && '
+                f'node ~/t3-workflows/bin/t3w.mjs release --line v2 --prebuilt-runtime {root}/{folder} '
+                + ' '.join(extra), timeout=7200)
+        else:
+            # A Windows release needs the signed-in desktop session: weekly-release.ps1 runs it as an interactive task.
+            root = remote_job(computer, 'T3 weekly update release')
+            host, task, remote = computer['ssh'], 't3-weekly-release-' + uuid.uuid4().hex[:8], root.replace('\\', '/')
+            script = Path(report['job']) / 'outputs/release.cmd'
+            script.write_text('@echo off\r\ncd /d "%~dp0"\r\n'
+                              'powershell -NoProfile -Command "Expand-Archive -Force runtime.zip ."\r\n'
+                              f'copy /y package.json {runtimes["win"].name}\\ >nul\r\n'
+                              f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
+                              f' "%~dp0{runtimes["win"].name}" {" ".join(extra)} > release.log 2>&1\r\n'
+                              'echo exit=%ERRORLEVEL%>> release.log\r\n')
+            run(['scp', '-q', '-o', 'BatchMode=yes', script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json',
+                 f'{host}:{remote}/'])
+            run(['scp', '-q', '-o', 'BatchMode=yes', archives['win'], f'{host}:{remote}/runtime.zip'], timeout=1800)
+            ssh(host, f'powershell -NoProfile -ExecutionPolicy Bypass -File "{root}\\weekly-release.ps1" -Task {task}')
+            deadline = time.monotonic() + 7200
+            while 'exit=' not in (done := subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'type "{root}\\release.log"'],
+                                                         capture_output=True, text=True).stdout):
+                if time.monotonic() > deadline:
+                    raise Stop(f'{name}: release did not finish within 2 hours; see {root}\\release.log')
+                time.sleep(30)
+            print(done, flush=True)
+            ssh(host, f'powershell -NoProfile -Command "Unregister-ScheduledTask -TaskName {task} -Confirm:$false"', check=False)
+            if not done.rstrip().endswith('exit=0'):
+                raise Stop(f'{name}: t3w release failed:\n' + done[-1500:])
+        report['release'].append(name)
+
+
+def notify(title, message):
+    sent = subprocess.run(['notify-send', '--urgency=critical', '--app-name=T3 weekly update', title, message[:900]])
+    log(f'notify-send exit {sent.returncode}: {title}')
+
+
+def update(args, cfg, state, report):
+    checkout = Path(os.path.expanduser(cfg['checkout']))
+    git = lambda *a: run(['git', '-C', checkout, *a])
+    remote, patch_remote = cfg.get('remote', 'upstream'), cfg['patchRemote']
+    git('fetch', '--quiet', '--tags', remote)
+    release_tag = run(['gh', 'api', f'repos/{cfg.get("repository", "pingdotgg/t3code")}/releases/latest', '--jq', '.tag_name'])
+    target_name = args.onto or release_tag
+    target = git('rev-parse', f'{target_name}^{{commit}}')
+    parts = branches(git, patch_remote, cfg.get('series', ['patches/v*']))
+    names = ', '.join(f"{p['branch']} ({p['head'][:10]} on {p['base']})" for p in parts)
+    report.update(target=target_name, targetCommit=target, series=[{k: p[k] for k in ('branch', 'base', 'head')} for p in parts])
+    key = {'target': target, 'series': [p['head'] for p in parts]}
+    last = read(state / 'weekly.json') if (state / 'weekly.json').exists() else {}
+    if not args.force and last.get('passed') == key:
+        log(f'Already passed: {names} on {target_name}. Nothing to do.')
+        return False
+    for p in parts:
+        if not args.onto and version(p['base']) > version(target_name):
+            raise Stop(f"{p['branch']} is based on {p['base']}, newer than the newest stable release {target_name}")
+    if args.job:
+        job = Path(args.job)
+    else:
+        out = run(['workenv', 'job', '--session', str(uuid.uuid4()), '--cwd', checkout, '--format', 'json',
+                   '--name', 'T3 weekly upstream update', '--summary', 'One run of the weekly T3 upstream update.',
+                   '--description', 'Created by the t3-workflows weekly upstream update: the rebased patch series, its '
+                   'build, the Linux and Windows runtimes and the trial on a copy of real data. Nothing in it is '
+                   'needed after the run.', '--issue', 'none'])
+        job = Path(json.loads(out[out.index('{'):])['root'])
+    report['job'] = str(job)
+    log(f'Job {job}: {names} onto {target_name} ({target[:10]})')
+    src = job / 'source'
+    git('worktree', 'add', '--detach', src, target)
+    try:
+        rebase(src, parts, target, target_name, report)
+        run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 60)), '--ram', '8'], cwd=job, timeout=3600)
+        ver = target_name[1:] if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag[1:]
+        node = node26(None, job, required_node(src))
+        env = clean_env()
+        env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
+                                         str(Path.home() / '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin']),
+                   TMPDIR=str(job / 'tmp'), XDG_CACHE_HOME=str(job / 'cache'), npm_config_cache=str(job / 'cache/npm'),
+                   COREPACK_ENABLE_DOWNLOAD_PROMPT='0', CI='1',
+                   # check:changed re-resolves without the lockfile to find unused dependency patches; with no
+                   # cached registry metadata, newer releases' peer ranges fail it for reasons unrelated to us.
+                   pnpm_config_strict_peer_dependencies='false')
+        (job / 'tmp').mkdir(exist_ok=True)
+        run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env)
+        commit = run(['git', '-C', src, 'rev-parse', 'HEAD'])
+        report['commit'] = commit
+        carry_over = None
+        if cfg.get('carryOver'):  # "BRANCH:PATH" of the switch's preparation SQL on the patch remote
+            branch, file = cfg['carryOver'].split(':', 1)
+            git('fetch', '--quiet', patch_remote, f'refs/heads/{branch}')
+            carry_over = job / 'outputs/carry-over.sql'
+            carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
+        run(['vp', 'run', 'check:changed', target, '--compact'], cwd=src, env=env, timeout=3600)
+        archives = build(src, job, env, ver, release_tag)
+        manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
+                    'upstream': target_name, 'series': report.get('rebased', report['patches'])}
+        runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
+        trial(job, runtimes['linux'], report, carry_over)
+        windows(cfg['windows'], archives['win'], ver, report, carry_over)
+        runtimes['win'] = job / 'outputs/win' / archives['win'].stem
+        (runtimes['win']).mkdir(parents=True)
+        save(runtimes['win'] / 'package.json', manifest)
+        first = parts[0]
+        if not args.onto and first['versioned'] and first['base'] != target_name:
+            pushed = first['branch'][:-len(first['base'])] + target_name
+            run(['git', '-C', src, 'push', patch_remote, f"{report['firstTip']}:refs/heads/{pushed}"])
+            report['pushed'] = pushed
+        mode = cfg.get('release', False)
+        if mode:
+            release(cfg, archives, runtimes, mode == 'dry-run', report)
+        save(state / 'weekly.json', {'passed': key, 'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), **report})
+        log(f"Passed: {names} on {target_name} as {report['commit'][:12]}")
+        return True
+    finally:
+        subprocess.run(['git', '-C', checkout, 'worktree', 'remove', '--force', src])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--onto', help='Rebase onto this ref instead of the newest stable release (nothing is pushed)')
+    p.add_argument('--job', help='Existing workenv job to work in')
+    p.add_argument('--force', action='store_true', help='Run even if this series already passed on this release')
+    args = p.parse_args()
+    cfg = read(CONFIG)['upstream']
+    state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
+    state.mkdir(parents=True, exist_ok=True)
+    report = {'startedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
+    with (state / 'weekly.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit('Another weekly update is running')
+        try:
+            update(args, cfg, state, report)
+        except Exception as error:
+            message = str(error) if isinstance(error, Stop) else traceback.format_exc()
+            report['failure'] = message
+            save(state / 'weekly-failed.json', report)
+            print(message, file=sys.stderr, flush=True)
+            notify(f'T3 weekly update stopped ({report.get("target", "upstream")})',
+                   message + f'\nNothing was changed on any computer. Details: {state / "weekly-failed.json"}')
+            sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
