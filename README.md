@@ -64,6 +64,20 @@ Run `t3w release` again: when the installed version and ledger already match the
 commit, it checks health and clears the marker without rebuilding; any other
 leftover marker is refused for inspection.
 
+## Weekly CLI updates
+
+Run `t3w update` and then `t3w install-schedule --clis` on each computer. This schedules
+`t3w update-clis` for Sunday at 10 am local time, with catch-up after downtime and
+up to ten minutes of jitter on Linux. The upstream review has its own schedule.
+
+The job checks native Claude Code and Antigravity in `~/.local/bin` and global npm
+Codex against the publishers' latest releases. It runs their installers only for
+a mismatch, checks startup and refreshes the enabled accounts in T3. Set T3's
+Antigravity executable to the native CLI if a managed runtime takes precedence.
+The job never restarts T3 or stops sessions. Only failures notify the desktop.
+Inspect `journalctl --user -u t3-cli-update` on Linux or the `t3-cli-update`
+task in Windows Task Scheduler. Run `t3w update-clis` for a manual check.
+
 ## Weekly upstream review
 
 Release from the fork’s `main`. Fetch official stable, main and nightly changes weekly as review material. The report recommends individual changes to take, defer or skip; the user chooses which ones to integrate. Backport selected changes and test them against our custom behavior and existing phone/desktop clients before deployment. Reviewing nightly changes does not authorize switching the installed build to nightly. Stable-base upgrades are separate, explicit decisions.
