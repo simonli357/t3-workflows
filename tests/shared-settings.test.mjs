@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { applySharedSettings } from "../bin/shared-settings.mjs";
+import { applyAccountInstances, applySharedSettings } from "../bin/shared-settings.mjs";
 
 test("shared settings replace their own keys and keep everything else", () => {
   const dir = mkdtempSync(path.join(process.env.T3W_TEST_TMP ?? tmpdir(), "shared-settings-"));
@@ -20,4 +20,46 @@ test("shared settings replace their own keys and keep everything else", () => {
   assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { ...own, sharedInstructions: "Shared rule." });
   assert.deepEqual(applySharedSettings(shared, settings), []);
   assert.deepEqual(applySharedSettings(shared, path.join(dir, "absent.json")), []);
+});
+
+test("account instances register missing providers without touching existing ones", () => {
+  const dir = mkdtempSync(path.join(process.env.T3W_TEST_TMP ?? tmpdir(), "account-instances-"));
+  const settings = path.join(dir, "settings.json");
+  const initial = {
+    providerInstances: {
+      claudeAgent: { driver: "claudeAgent", displayName: "ARA", enabled: true, config: { binaryPath: "/bin/claude", homePath: "" } },
+      claude_eol: { driver: "claudeAgent", displayName: "ES", enabled: false, config: { binaryPath: "/bin/claude", homePath: "/home/u/.claude-eol" } },
+    },
+  };
+  writeFileSync(settings, JSON.stringify(initial, null, 2) + "\n");
+  const registry = {
+    ARA: { instanceId: "claudeAgent", driver: "claudeAgent", providerConfig: { homePath: "" } },
+    ES: { instanceId: "claude_eol", driver: "claudeAgent", providerConfig: { homePath: "~/.claude-eol" } },
+    NEW: { instanceId: "claude_new", driver: "claudeAgent", providerConfig: { homePath: "~/.claude-new" } },
+    AG: {
+      instanceId: "antigravity", driver: "antigravity", displayName: "Antigravity",
+      providerConfig: { authMethod: "oauth-personal", binaryPath: "", customModels: [] },
+    },
+  };
+  const expand = (value) => value.replace(/^~/, "/home/u");
+
+  assert.deepEqual(applyAccountInstances(registry, settings, { check: true, expand }), ["claude_new", "antigravity"]);
+  assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), initial);
+
+  assert.deepEqual(applyAccountInstances(registry, settings, { expand }), ["claude_new", "antigravity"]);
+  const updated = JSON.parse(readFileSync(settings, "utf8"));
+  // Existing disabled instance stays disabled and untouched.
+  assert.deepEqual(updated.providerInstances.claude_eol, initial.providerInstances.claude_eol);
+  // New Claude account expands homePath and inherits sibling binaryPath.
+  assert.deepEqual(updated.providerInstances.claude_new, {
+    driver: "claudeAgent", displayName: "NEW", enabled: true,
+    config: { homePath: "/home/u/.claude-new", binaryPath: "/bin/claude" },
+  });
+  // Antigravity keeps explicit empty binaryPath and displayName.
+  assert.deepEqual(updated.providerInstances.antigravity, {
+    driver: "antigravity", displayName: "Antigravity", enabled: true,
+    config: { authMethod: "oauth-personal", binaryPath: "", customModels: [] },
+  });
+  assert.deepEqual(applyAccountInstances(registry, settings, { expand }), []);
+  assert.deepEqual(applyAccountInstances(registry, path.join(dir, "absent.json"), { expand }), []);
 });

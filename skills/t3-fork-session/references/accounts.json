@@ -2,7 +2,12 @@
   "accounts": {
     "XL": {
       "instanceId": "claude_xinya",
+      "driver": "claudeAgent",
       "base": "xl_base",
+      "skillHome": "~/.claude-xinya",
+      "providerConfig": {
+        "homePath": "~/.claude-xinya"
+      },
       "models": [
         "opus",
         "sonnet"
@@ -10,7 +15,12 @@
     },
     "ES": {
       "instanceId": "claude_eol",
+      "driver": "claudeAgent",
       "base": "es_base",
+      "skillHome": "~/.claude-eol",
+      "providerConfig": {
+        "homePath": "~/.claude-eol"
+      },
       "models": [
         "opus",
         "sonnet",
@@ -19,7 +29,12 @@
     },
     "ARA": {
       "instanceId": "claudeAgent",
+      "driver": "claudeAgent",
       "base": "ara_base",
+      "skillHome": "~/.claude",
+      "providerConfig": {
+        "homePath": ""
+      },
       "models": [
         "opus",
         "sonnet",
@@ -28,7 +43,12 @@
     },
     "XY": {
       "instanceId": "claude_xiyang",
+      "driver": "claudeAgent",
       "base": "xy_base",
+      "skillHome": "~/.claude-xiyang",
+      "providerConfig": {
+        "homePath": "~/.claude-xiyang"
+      },
       "models": [
         "opus",
         "sonnet",
@@ -37,7 +57,12 @@
     },
     "AC": {
       "instanceId": "claude_antoine",
+      "driver": "claudeAgent",
       "base": "ac_base",
+      "skillHome": "~/.claude-antoine",
+      "providerConfig": {
+        "homePath": "~/.claude-antoine"
+      },
       "models": [
         "opus",
         "sonnet",
@@ -46,7 +71,13 @@
     },
     "AD": {
       "instanceId": "codex_antoine",
+      "driver": "codex",
       "base": "ad_base",
+      "skillHome": "~/.codex-antoine",
+      "providerConfig": {
+        "homePath": "~/.codex-antoine",
+        "shadowHomePath": ""
+      },
       "models": [
         "sol",
         "astra"
@@ -54,7 +85,13 @@
     },
     "SL": {
       "instanceId": "codex",
+      "driver": "codex",
       "base": "sl_base",
+      "skillHome": "~/.codex",
+      "providerConfig": {
+        "homePath": "~/.codex",
+        "shadowHomePath": ""
+      },
       "models": [
         "sol",
         "astra"
@@ -62,10 +99,44 @@
     },
     "DS": {
       "instanceId": "deepseek_codex",
+      "driver": "codex",
       "base": "ds_base",
+      "skillHome": "~/.codex",
       "models": [
         "flash"
       ]
+    },
+    "AG": {
+      "instanceId": "antigravity",
+      "driver": "antigravity",
+      "displayName": "Antigravity",
+      "base": "ag_base",
+      "skillHome": "~/.gemini/config",
+      "providerConfig": {
+        "authMethod": "oauth-personal",
+        "apiKey": "",
+        "gcpProject": "",
+        "gcpLocation": "",
+        "binaryPath": "",
+        "customModels": []
+      },
+      "models": [
+        "neon",
+        "carbon",
+        "hydrogen",
+        "opus",
+        "sonnet"
+      ],
+      "modelOverrides": {
+        "opus": {
+          "option": "reasoningEffort",
+          "effort": "high"
+        },
+        "sonnet": {
+          "option": "reasoningEffort",
+          "effort": "high"
+        }
+      }
     }
   },
   "models": {
@@ -98,6 +169,21 @@
       "slug": "deepseek-flash",
       "option": "reasoningEffort",
       "effort": "max"
+    },
+    "neon": {
+      "slug": "gemini-4-neon",
+      "option": "reasoningEffort",
+      "effort": "xhigh"
+    },
+    "carbon": {
+      "slug": "gemini-4-carbon",
+      "option": "reasoningEffort",
+      "effort": "high"
+    },
+    "hydrogen": {
+      "slug": "gemini-4-hydrogen",
+      "option": "reasoningEffort",
+      "effort": "xhigh"
     }
   }
 }

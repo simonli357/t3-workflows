@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { MODELS, PROVIDERS, T3Client, planFork } from "./fork-session.mjs";
+import { MODELS, PROVIDERS, T3Client, planFork, resolveAccount } from "./fork-session.mjs";
 
 import { resolveProject, baseFor, projectProfile } from "./config.mjs";
 
@@ -18,8 +18,10 @@ export function planRefresh(shell, config, { project, providers = Object.keys(PR
   const projects = shell.projects.filter((p) => path.resolve(p.workspaceRoot) === path.resolve(project));
   ensure(projects.length === 1, `Expected one T3 project for ${project}; found ${projects.length}.`);
   return providers.map((account) => {
-    const configured = PROVIDERS[account];
-    const profile = configured && { ...configured, base: baseFor(account, project) };
+    const resolved = resolveAccount(account, PROVIDERS);
+    const alias = resolved?.[0] ?? account;
+    const configured = resolved?.[1];
+    const profile = configured && { ...configured, base: baseFor(alias, project) };
     ensure(profile, `Unknown provider ${account}. Choose ${Object.keys(PROVIDERS).join(", ")}.`);
     const find = (title) => shell.threads.filter((t) => t.projectId === projects[0].id && t.title.toLowerCase() === title);
     const bases = find(profile.base);
@@ -32,7 +34,7 @@ export function planRefresh(shell, config, { project, providers = Object.keys(PR
       modelSelection: {
         instanceId: profile.instanceId,
         model: MODELS[profile.models.includes("astra") ? "astra" : profile.models[0]].slug,
-        options: profile.models.includes("opus") ? [{ id: "contextWindow", value: "1m" }, { id: "fastMode", value: false }] : [],
+        options: (profile.driver ? profile.driver === "claudeAgent" : profile.models.includes("opus")) ? [{ id: "contextWindow", value: "1m" }, { id: "fastMode", value: false }] : [],
       },
       runtimeMode: "full-access", interactionMode: "default", branch: "main", worktreePath: null,
     };
@@ -43,7 +45,7 @@ export function planRefresh(shell, config, { project, providers = Object.keys(PR
     ensure(model, `${profile.base} uses an unsupported model: ${source.modelSelection.model}.`);
     const threadId = pending[0]?.id ?? randomUUID();
     const plan = planFork({ ...shell, threads: [{ ...source, id: "refresh-template", title: profile.base }, ...shell.threads.filter((t) => t.id !== old?.id)] }, config, {
-      project, provider: account, model, threadId, sourceThreadId: "refresh-template", name: `${profile.base}_refresh`, task: BASE_PROMPT,
+      project, provider: alias, model, threadId, sourceThreadId: "refresh-template", name: `${profile.base}_refresh`, task: BASE_PROMPT,
     });
     return { ...plan, base: profile.base, oldId: old?.id ?? null, oldTurnId: old?.latestTurn?.turnId ?? null,
       prompt: prompt ?? projects[0].basePrompt ?? projectProfile(project)?.basePrompt ?? BASE_PROMPT, oldSelection: old?.modelSelection ?? null };
@@ -118,7 +120,7 @@ async function main() {
   try {
     await client.connect();
     const [shell, config] = await Promise.all([client.http("/api/orchestration/shell"), client.rpc("server.getConfig", {}).promise]);
-    plans = planRefresh(shell, config, { project, prompt: values.prompt, providers: values.provider ? [...new Set(values.provider.map((p) => p.toUpperCase()))] : undefined });
+    plans = planRefresh(shell, config, { project, prompt: values.prompt, providers: values.provider ? [...new Set(values.provider.map((p) => resolveAccount(p, PROVIDERS)?.[0] ?? p.toUpperCase()))] : undefined });
   } finally { await client.close(); }
   const emit = (value) => console.log(JSON.stringify(value));
   for (const plan of plans) emit({ phase: "preview", base: plan.base, oldId: plan.oldId, threadId: plan.threadId, modelSelection: plan.modelSelection, prompt: plan.prompt });

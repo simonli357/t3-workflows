@@ -1,23 +1,29 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { MODELS, PROVIDERS, T3Client, planFork, runFork, workerInput } from "../skills/t3-fork-session/scripts/fork-session.mjs";
+import { MODELS, PROVIDERS, T3Client, modelProfile, planFork, runFork, workerInput } from "../skills/t3-fork-session/scripts/fork-session.mjs";
 
 function fixture() {
   const project = { id: "control", title: "SControl", workspaceRoot: "/scandy/ScandyControl" };
-  const threads = Object.entries(PROVIDERS).map(([alias, p]) => ({
-    id: randomUUID(), projectId: project.id, title: p.base,
-    modelSelection: { instanceId: p.instanceId, model: MODELS[p.models[0]].slug, options: [{ id: MODELS[p.models[0]].option, value: "low" }, { id: "contextWindow", value: "1m" }, { id: "fastMode", value: false }] },
-    runtimeMode: "full-access", interactionMode: "default", branch: "main", worktreePath: null,
-    session: null, latestTurn: null, messages: [{ id: "base-context", role: "user", text: "Base context" }],
-  }));
+  const threads = Object.entries(PROVIDERS).map(([alias, p]) => {
+    const first = modelProfile(p, p.models[0]);
+    return {
+      id: randomUUID(), projectId: project.id, title: p.base,
+      modelSelection: { instanceId: p.instanceId, model: first.slug, options: [{ id: first.option, value: "low" }, { id: "contextWindow", value: "1m" }, { id: "fastMode", value: false }] },
+      runtimeMode: "full-access", interactionMode: "default", branch: "main", worktreePath: null,
+      session: null, latestTurn: null, messages: [{ id: "base-context", role: "user", text: "Base context" }],
+    };
+  });
   const providers = Object.values(PROVIDERS).map((p) => ({
     instanceId: p.instanceId, enabled: true, installed: true,
-    models: p.models.map((key) => ({ slug: MODELS[key].slug, capabilities: { optionDescriptors: [
-      { id: MODELS[key].option, type: "select", options: ["low", "high", "xhigh", "max"].map((id) => ({ id })) },
-      ...(key === "opus" || key === "sonnet" ? [{ id: "contextWindow", type: "select", options: [{ id: "1m" }] }] : []),
-      ...(key === "opus" ? [{ id: "fastMode", type: "boolean" }] : []),
-    ] } })),
+    models: p.models.map((key) => {
+      const m = modelProfile(p, key);
+      return { slug: m.slug, capabilities: { optionDescriptors: [
+        { id: m.option, type: "select", options: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id })) },
+        ...(p.driver === "claudeAgent" && (key === "opus" || key === "sonnet") ? [{ id: "contextWindow", type: "select", options: [{ id: "1m" }] }] : []),
+        ...(p.driver === "claudeAgent" && key === "opus" ? [{ id: "fastMode", type: "boolean" }] : []),
+      ] } };
+    }),
   }));
   return { shell: { projects: [project], threads }, config: { providers }, input: { provider: "SL", model: "sol", name: "camera_c344_sol", task: "First line\nLiteral `code` and $(text).", threadId: randomUUID(), project: project.workspaceRoot } };
 }
@@ -222,8 +228,9 @@ test("MCP plans retain each selected base, fixed model profile, and literal task
       assert.equal(input.sourceThreadId, data.shell.threads.find((t) => t.title === profile.base).id);
       assert.equal(input.threadId, data.input.threadId);
       assert.equal(input.prompt, data.input.task);
+      const expected = modelProfile(profile, model);
       assert.equal(input.modelSelection.instanceId, profile.instanceId);
-      assert.equal(input.modelSelection.options.find((o) => o.id === MODELS[model].option).value, MODELS[model].effort);
+      assert.equal(input.modelSelection.options.find((o) => o.id === expected.option).value, expected.effort);
       assert.equal(input.ownerThreadId, undefined);
     }
   }
@@ -242,8 +249,9 @@ test("fresh plans need no bases and retain the chosen account, effort, project a
       assert.equal(Object.hasOwn(input, "sourceThreadId"), false);
       assert.equal(input.projectId, data.shell.projects[0].id);
       assert.equal(input.prompt, data.input.task);
-      assert.deepEqual(input.modelSelection, { instanceId: profile.instanceId, model: MODELS[model].slug,
-        options: [{ id: MODELS[model].option, value: MODELS[model].effort }] });
+      const expected = modelProfile(profile, model);
+      assert.deepEqual(input.modelSelection, { instanceId: profile.instanceId, model: expected.slug,
+        options: [{ id: expected.option, value: expected.effort }] });
       assert.equal(Object.hasOwn(input, "runtimeMode"), false);
     }
   }
@@ -336,4 +344,34 @@ test("self-fork plans need no base or caller-provided master identity", () => {
 test("worker plans carry the exact account and model and no sizing", () => {
   const input = workerInput({ threadId: "t", projectId: "p", name: "n", modelSelection: { instanceId: "i", model: "m" } }, "task");
   assert.deepEqual(input, { projectId: "p", threadId: "t", title: "n", modelSelection: { instanceId: "i", model: "m" }, prompt: "task" });
+});
+
+test("Antigravity accepts alias, display name or instance ID and uses reasoningEffort overrides for Claude models", () => {
+  const data = fixture();
+  data.shell.threads = [];
+  data.config.environment = { capabilities: { workerFreshSessions: true } };
+  // Mirror real Antigravity catalog: reasoningEffort only, max high on carbon/opus/sonnet, xhigh on neon/hydrogen.
+  const ag = data.config.providers.find((p) => p.instanceId === "antigravity");
+  ag.models = [
+    ["gemini-4-neon", ["low", "medium", "high", "xhigh"]],
+    ["gemini-4-carbon", ["low", "medium", "high"]],
+    ["gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]],
+    ["claude-opus-5-5", ["low", "medium", "high"]],
+    ["claude-sonnet-5-5", ["low", "medium", "high"]],
+  ].map(([slug, opts]) => ({ slug, capabilities: { optionDescriptors: [{ id: "reasoningEffort", type: "select", options: opts.map((id) => ({ id })) }] } }));
+  for (const [providerName, modelInput, expectedSlug, expectedEffort] of [
+    ["AG", "neon", "gemini-4-neon", "xhigh"],
+    ["Antigravity", "gemini-4-carbon", "gemini-4-carbon", "high"],
+    ["antigravity", "hydrogen", "gemini-4-hydrogen", "xhigh"],
+    ["AG", "opus", "claude-opus-5-5", "high"],
+    ["Antigravity", "claude-sonnet-5-5", "claude-sonnet-5-5", "high"],
+  ]) {
+    const plan = planFork(data.shell, data.config, { ...data.input, fresh: true, mcpPlan: true, provider: providerName, model: modelInput });
+    assert.equal(plan.provider, "AG");
+    assert.deepEqual(plan.modelSelection, {
+      instanceId: "antigravity",
+      model: expectedSlug,
+      options: [{ id: "reasoningEffort", value: expectedEffort }],
+    });
+  }
 });

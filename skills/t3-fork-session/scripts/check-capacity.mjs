@@ -3,12 +3,13 @@ import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { MODELS, PROVIDERS, T3Client, usageLimit } from "./fork-session.mjs";
+import { MODELS, PROVIDERS, T3Client, usageLimit, modelProfile } from "./fork-session.mjs";
 import { settings } from "./config.mjs";
 import { sessionActivity, sessionProfile, summarizeLoad, accountIdentity, loadOnlyReport } from "./capacity-load.mjs";
 import { checkHosts } from "./capacity-hosts.mjs";
 
-const workerName = /^(?:(?:CONTROL|AUTONOMY)\d+|(?:[a-z]+\d+_)?[a-z]+\d+_[a-z][a-z0-9]*|(?:[ac]\d+|[a-z][a-z0-9]*)_[ac]\d+|[a-z0-9_]+_worker)_(?:SOL|ASTRA|OPUS|SONNET|FLASH)$/i;
+const modelSuffixes = Object.keys(MODELS).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+const workerName = new RegExp(`^(?:(?:CONTROL|AUTONOMY)\\d+|(?:[a-z]+\\d+_)?[a-z]+\\d+_[a-z][a-z0-9]*|(?:[ac]\\d+|[a-z][a-z0-9]*)_[ac]\\d+|[a-z0-9_]+_worker)_(?:${modelSuffixes})$`, "i");
 
 export function capacityReport(shell, config, { now = new Date(), refreshErrors = [] } = {}) {
   const accounts = Object.entries(PROVIDERS).map(([account, profile]) => {
@@ -35,7 +36,7 @@ export function capacityReport(shell, config, { now = new Date(), refreshErrors 
       status: provider?.status ?? null, availability: provider?.availability ?? null,
       authStatus: provider?.auth?.status ?? null,
       profiles: profile.models.map((key) => {
-        const model = MODELS[key];
+        const model = modelProfile(profile, key, MODELS);
         const advertised = provider?.models.find((m) => m.slug === model.slug);
         return { model: key, nativeModel: model.slug, effort: model.effort,
           advertised: Boolean(advertised),
