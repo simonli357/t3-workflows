@@ -75,7 +75,7 @@
       "effort": "max"
     },
     "astra": {
-      "slug": "gpt-6.2-astra",
+      "slug": "gpt-6.3-astra",
       "option": "reasoningEffort",
       "effort": "high"
     },
