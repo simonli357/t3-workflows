@@ -262,7 +262,10 @@ for call in checks:
  try: call()
  except PermissionError: continue
  raise AssertionError('sandbox allowed forbidden operation')
-print('blocked all')'''
+for name in ('/proc/sys/kernel/random/boot_id','/proc/sys/kernel/osrelease','/proc/self/stat',f'/proc/{os.getpid()}/stat'):
+ Path(name).read_text()
+try: Path(f'/proc/{sys.argv[3]}/stat').read_text()
+except PermissionError: print('blocked all')'''
         result = subprocess.run([sys.executable, '-B', str(trial.HERE / 'trial_sandbox.py'), str(home), str(self.runtime),
                                  '/usr/bin/python3', '-S', '-c', script, str(home), str(self.db), str(os.getpid())],
                                 capture_output=True,text=True)
