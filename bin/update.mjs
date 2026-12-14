@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runHooks } from "./hooks.mjs";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -102,6 +103,7 @@ export async function runUpdate({
   run("git", ["pull", "--ff-only"], root);
   run(process.execPath, [fileURLToPath(new URL("./run-checks.mjs", import.meta.url))], root);
   run(process.execPath, [fileURLToPath(new URL("./install.mjs", import.meta.url))], root);
+  runHooks(config, "update", []);
   if (!all) return [];
   const hosts = resolveRemoteHosts({ config, peers: peers ?? await discoverPeers() });
   if (!hosts.length) throw new Error("No linked computers found; configure updateHosts or link peers with t3w peer link.");
@@ -117,7 +119,9 @@ export async function runUpdate({
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("t3w update [--all]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), syncs shared and per-computer global instructions into each provider's instruction file, applies non-instruction shared-settings.json keys, and registers missing T3 providerInstances. --all applies the same update on every linked computer over SSH.");
+    console.log("t3w update [--all | --only NAME]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), syncs shared and per-computer global instructions into each provider's instruction file, applies non-instruction shared-settings.json keys, and registers missing T3 providerInstances. --all applies the same update on every linked computer over SSH.");
+  } else if (args.includes("--only")) {
+    runHooks(settings, "update", args);
   } else {
     const all = args.includes("--all") || args.includes("--all-hosts");
     runUpdate({ all }).catch((error) => { console.error(error.message); process.exitCode = 1; });
