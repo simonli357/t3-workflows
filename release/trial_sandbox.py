@@ -40,7 +40,11 @@ def confine(home, runtime):
                               ('/usr', read), ('/lib', read), ('/lib64', read), ('/bin', read),
                               ('/etc/ld.so.cache', 4), ('/etc/localtime', 4),
                               ('/etc/ssl/openssl.cnf', 4), ('/etc/ssl/certs', read),
-                              ('/dev/null', 6), ('/dev/urandom', 4), ('/dev/random', 4)]:
+                              ('/dev/null', 6), ('/dev/urandom', 4), ('/dev/random', 4),
+                              # T3 identifies its own process by boot id and /proc/<pid>/stat;
+                              # execve keeps this pid, and other processes stay unreadable.
+                              ('/proc/sys/kernel/random/boot_id', 4), ('/proc/sys/kernel/osrelease', 4),
+                              (f'/proc/{os.getpid()}', read)]:
             path = Path(path).resolve()
             if not path.exists():
                 continue
