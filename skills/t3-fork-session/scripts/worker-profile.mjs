@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
-import { T3Client, planFork, PROVIDERS, MODELS } from "./fork-session.mjs";
+import { T3Client, planFork, PROVIDERS, MODELS, modelProfile } from "./fork-session.mjs";
 
 const { values } = parseArgs({ options: {
   "thread-id": { type: "string" }, provider: { type: "string" }, model: { type: "string" },
@@ -27,7 +27,8 @@ if (values.help) {
     const plan = planFork(shell, config, { fresh: true, threadId: randomUUID(), environment: values.environment,
       project: values.environment ? project?.id : project?.workspaceRoot,
       provider, model, effort: values.effort, name: thread.title, task: "Validate worker settings" });
-    const descriptor = MODELS[Object.keys(MODELS).find((key) => MODELS[key].slug === plan.modelSelection.model)];
+    const modelKey = Object.keys(MODELS).find((key) => MODELS[key].slug === plan.modelSelection.model);
+    const descriptor = modelProfile(PROVIDERS[plan.provider], modelKey, MODELS);
     const options = thread.modelSelection.instanceId === plan.modelSelection.instanceId && thread.modelSelection.model === plan.modelSelection.model
       ? [...(thread.modelSelection.options ?? []).filter((o) => o.id !== descriptor.option), ...plan.modelSelection.options]
       : plan.modelSelection.options;

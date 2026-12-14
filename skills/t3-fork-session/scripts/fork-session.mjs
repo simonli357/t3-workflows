@@ -7,10 +7,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-import { accounts, models, settings, resolveProject, baseFor } from "./config.mjs";
+import { accounts, models, settings, resolveProject, baseFor, resolveAccount, modelProfile } from "./config.mjs";
 import { PROTOCOL_HEADER, PROTOCOL_QUERY, forkCommand, normalizeArchived, normalizeShell, normalizeThread, protocolOf, translateCommand } from "./protocol.mjs";
 export const PROVIDERS = accounts;
 export const MODELS = models;
+export { resolveAccount, modelProfile };
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
@@ -40,8 +41,8 @@ export function planFork(shell, config, input) {
     "This T3 server needs orchestratorHandoff support before preparing a handoff.");
   if (input.fresh && input.mcpPlan) requireValue(config.environment?.capabilities?.workerFreshSessions === true,
     "This T3 server does not support managed fresh sessions yet. Activate a build with workerFreshSessions support; do not substitute an unmanaged session.");
-  const providerName = input.provider?.toUpperCase();
-  const choice = PROVIDERS[providerName];
+  const resolved = resolveAccount(input.provider, PROVIDERS);
+  const [providerName, choice] = resolved ?? [];
   requireValue(choice, `Select a provider: ${Object.keys(PROVIDERS).join(", ")}.`);
   const modelName = Object.keys(MODELS).find((key) => key === input.model || MODELS[key].slug === input.model);
   requireValue(choice.models.includes(modelName), `Provider ${providerName} supports: ${choice.models.join(", ")}.`);
@@ -60,7 +61,7 @@ export function planFork(shell, config, input) {
   }
   const provider = single(config.providers.filter((p) => p.instanceId === choice.instanceId), `configured ${providerName} provider`);
   requireValue(provider.enabled && provider.installed && provider.availability !== "unavailable", `Provider ${providerName} is disabled or unavailable.`);
-  const profile = MODELS[modelName];
+  const profile = modelProfile(choice, modelName, MODELS);
   const model = provider.models.find((m) => m.slug === profile.slug);
   requireValue(model, `${providerName} does not offer ${profile.slug}; it offers ${provider.models.map((m) => m.slug).join(", ") || "no models"}. Its sign-in may have lost the plan that includes it.`);
   const descriptors = model.capabilities?.optionDescriptors ?? [];
@@ -356,7 +357,7 @@ async function main() {
     "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" },
   } });
   if (values.help) {
-    console.log(`--handoff-plan emits input for t3_orchestrator_handoff, allowing a busy self source and a different destination account. --effort overrides the profile default only when advertised.\nUsage: node fork-session.mjs --provider ${Object.keys(PROVIDERS).join("|")} --model opus|sonnet|fable|sol|astra|flash --name TITLE --task-file FILE [--fresh | --source-thread UUID] [--thread-id UUID] [--dry-run | --mcp-plan] [--wait started|completed] [--timeout SECONDS] [--project PATH] [--server URL] [--home PATH] [--cli PATH]\n--fresh creates an empty session without a base; otherwise fork the explicit source or configured base. Use --task TEXT instead of --task-file; --task-file - accepts stdin. Standalone fresh sessions default to approval-required/default; --runtime-mode and --interaction-mode override them. Managed fresh sessions inherit the master's modes. --environment NAME plans a managed worker on a linked machine (with --mcp-plan; --project is that machine's path, project title or ID). See references/conventions.md for names.\n--mcp-plan emits input for t3_worker_spawn: the account and model given here stay exact. A fresh worker whose account, model and effort the server should choose starts with t3_start_allocated_assignment instead.`);
+    console.log(`--handoff-plan emits input for t3_orchestrator_handoff, allowing a busy self source and a different destination account. --effort overrides the profile default only when advertised.\nUsage: node fork-session.mjs --provider ${Object.keys(PROVIDERS).join("|")} --model ${Object.keys(MODELS).join("|")} --name TITLE --task-file FILE [--fresh | --source-thread UUID] [--thread-id UUID] [--dry-run | --mcp-plan] [--wait started|completed] [--timeout SECONDS] [--project PATH] [--server URL] [--home PATH] [--cli PATH]\n--fresh creates an empty session without a base; otherwise fork the explicit source or configured base. Use --task TEXT instead of --task-file; --task-file - accepts stdin. Standalone fresh sessions default to approval-required/default; --runtime-mode and --interaction-mode override them. Managed fresh sessions inherit the master's modes. --environment NAME plans a managed worker on a linked machine (with --mcp-plan; --project is that machine's path, project title or ID). See references/conventions.md for names.\n--mcp-plan emits input for t3_worker_spawn: the account and model given here stay exact. A fresh worker whose account, model and effort the server should choose starts with t3_start_allocated_assignment instead.`);
     return;
   }
   requireValue(Boolean(values.task) !== Boolean(values["task-file"]), "Provide exactly one of --task or --task-file.");

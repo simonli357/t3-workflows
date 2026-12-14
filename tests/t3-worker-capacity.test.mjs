@@ -83,12 +83,30 @@ test("worker counts recognize epic and keyword names while retaining legacy and 
 
 
 test("worker counts include descriptive issue names with and without epics", () => {
-  const valid = ["a569_a635_localization_opus", "a569_c344_camera_sol", "c344_camera_sol", "a635_localization_astra", "e7_s9_capture_sonnet"];
+  const valid = ["a569_a635_localization_opus", "a569_c344_camera_sol", "c344_camera_sol", "a635_localization_astra", "e7_s9_capture_sonnet", "c11_account_neon", "e1_c11_sync_carbon", "worker_test_worker_hydrogen", "c12_task_fable"];
   const names = [...valid, "a569_a635_localization", "c344_camera_unknown", "sl_base"];
   const shell = { threads: names.map((name, i) => active(String(i), "codex", name)) };
   const sl = capacityReport(shell, { providers: [] }, { now }).accounts.find((a) => a.account === "SL");
   assert.equal(sl.activeWorkersByNameCount, valid.length);
   assert.deepEqual(sl.activeSessions.filter(s => s.workerByNamingConvention).map(s => s.title), valid);
+});
+
+test("capacity checks Antigravity model effort support with reasoningEffort overrides", () => {
+  const config = {
+    providers: [{
+      instanceId: "antigravity", driver: "antigravity", enabled: true, installed: true,
+      auth: { status: "authenticated" },
+      models: [
+        { slug: "gemini-4-neon", capabilities: { optionDescriptors: [{ id: "reasoningEffort", options: [{ id: "xhigh" }] }] } },
+        { slug: "claude-opus-5-5", capabilities: { optionDescriptors: [{ id: "reasoningEffort", options: [{ id: "high" }] }] } },
+      ],
+    }],
+  };
+  const ag = capacityReport({ threads: [] }, config, { now }).accounts.find((a) => a.account === "AG");
+  assert.equal(ag.profiles.find((p) => p.model === "neon").effortSupported, true);
+  assert.equal(ag.profiles.find((p) => p.model === "opus").effortSupported, true);
+  assert.equal(ag.profiles.find((p) => p.model === "opus").effort, "high");
+  assert.equal(ag.profiles.find((p) => p.model === "carbon").advertised, false);
 });
 
 test("capacity exposes server measurements without ranking and handles older servers", async () => {

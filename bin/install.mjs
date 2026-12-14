@@ -3,13 +3,14 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { settings, expandPath } from "../skills/t3-fork-session/scripts/config.mjs";
-import { applySharedSettings } from "./shared-settings.mjs";
+import { accounts, defaultAccounts, settings, configPath, expandPath } from "../skills/t3-fork-session/scripts/config.mjs";
+import { applyAccountInstances, applySharedSettings } from "./shared-settings.mjs";
 const check = process.argv.includes("--check");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const home = homedir();
-const homes = settings.skillHomes ?? readdirSync(home).filter((n) => /^\.(codex|claude)(-.+)?$/.test(n) && lstatSync(path.join(home,n)).isDirectory()).map((n) => path.join(home,n));
-const targets = [...new Set([path.join(home,".agents","skills"), ...homes.map((h) => path.join(expandPath(h), "skills"))])];
+const configuredHomes = settings.skillHomes ?? readdirSync(home).filter((n) => /^\.(codex|claude)(-.+)?$/.test(n) && lstatSync(path.join(home,n)).isDirectory()).map((n) => path.join(home,n));
+const accountHomes = Object.values(accounts).map((account) => account.skillHome).filter(Boolean);
+const targets = [...new Set([path.join(home,".agents","skills"), ...[...configuredHomes, ...accountHomes].map((h) => path.join(expandPath(h), "skills"))])];
 function link(target, source, directory = true) {
   let info;
   try { info = lstatSync(target); } catch (error) { if(error.code!=="ENOENT") throw error; }
@@ -48,4 +49,11 @@ const t3Settings = path.join(process.env.T3CODE_HOME ?? settings.connection?.hom
 const sharedKeys = applySharedSettings(path.join(root, "shared-settings.json"), t3Settings, { check });
 if (check && sharedKeys.length) throw new Error(`Stale shared settings in ${t3Settings}: ${sharedKeys.join(", ")}`);
 if (sharedKeys.length) console.log(`Updated shared settings in ${t3Settings}: ${sharedKeys.join(", ")}`);
+const addedInstances = applyAccountInstances(accounts, t3Settings, { check, expand: expandPath });
+if (check && addedInstances.length) throw new Error(`Missing T3 provider instances in ${t3Settings}: ${addedInstances.join(", ")}`);
+if (addedInstances.length) console.log(`Registered T3 provider instances in ${t3Settings}: ${addedInstances.join(", ")}`);
+if (Array.isArray(settings.enabledAccounts)) {
+  const hidden = Object.keys(defaultAccounts).filter((key) => !settings.enabledAccounts.includes(key));
+  if (hidden.length) console.log(`Note: enabledAccounts in ${configPath} hides registry accounts: ${hidden.join(", ")}`);
+}
 console.log("Global skill and command verified. New sessions discover the installation.");
