@@ -125,7 +125,7 @@ async function main() {
   if (failures.length) {
     process.exitCode = 1;
     console.error(failures.join("\n"));
-    notify(failures.join(" • "));
+    notify(failures.join(", "));
   }
 }
 
