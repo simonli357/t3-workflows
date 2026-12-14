@@ -8,19 +8,26 @@ const writeJsonAtomic = (file, value, originalText, suffix) => {
   renameSync(temporary, file);
 };
 
+const FILE_MANAGED_SHARED_KEYS = new Set(["sharedInstructions"]);
+
 /**
- * Sets every key of the repository's shared settings in one T3 settings file and leaves the
- * rest of that file alone. The server watches the file, so a change applies without a restart.
- * Returns the keys that differed; with `check` nothing is written.
+ * Sets every non-instruction key of the repository's shared settings in one T3 settings file and
+ * leaves the rest of that file alone. `sharedInstructions` is delivered to each provider's own
+ * instruction file instead of T3 settings.json. Returns the keys that differed; with `check`
+ * nothing is written.
  */
 export function applySharedSettings(sharedFile, settingsFile, { check = false } = {}) {
   if (!existsSync(settingsFile)) return [];
   const shared = readJson(sharedFile);
+  const settingsEntries = Object.entries(shared).filter(([key]) => !FILE_MANAGED_SHARED_KEYS.has(key));
+  if (!settingsEntries.length) return [];
   const text = readFileSync(settingsFile, "utf8");
   const current = JSON.parse(text.replace(/^\uFEFF/, ""));
-  const changed = Object.keys(shared).filter((key) => !isDeepStrictEqual(current[key], shared[key]));
+  const changed = settingsEntries
+    .filter(([key, value]) => !isDeepStrictEqual(current[key], value))
+    .map(([key]) => key);
   if (!changed.length || check) return changed;
-  writeJsonAtomic(settingsFile, { ...current, ...shared }, text, "shared");
+  writeJsonAtomic(settingsFile, { ...current, ...Object.fromEntries(settingsEntries) }, text, "shared");
   return changed;
 }
 
