@@ -12,9 +12,11 @@ const description = clis ? "Update T3 provider CLIs and check accounts" : "Revie
 if (process.platform === "win32" && clis) {
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
     $ErrorActionPreference = 'Stop'
-    $action = New-ScheduledTaskAction -Execute $env:T3W_NODE -Argument ('"' + $env:T3W_SCRIPT + '"')
+    $action = New-ScheduledTaskAction -Execute $env:T3W_NODE -Argument ('"' + $env:T3W_SCRIPT + '"') -WorkingDirectory $HOME
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 10am
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 25)
+    # Normal priority keeps CLI startup within T3's auth timeout on busy desktops.
+    $settings.Priority = 4
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
     Register-ScheduledTask -TaskName '${name}' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force
   `], { stdio: "inherit", env: { ...process.env, T3W_NODE: process.execPath, T3W_SCRIPT: script } });
