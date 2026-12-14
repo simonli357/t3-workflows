@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runHooks } from "./hooks.mjs";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,10 @@ import { accounts, defaultAccounts, settings, configPath, expandPath } from "../
 import { syncManagedInstructions } from "./instructions.mjs";
 import { applyAccountInstances, applySharedSettings } from "./shared-settings.mjs";
 const check = process.argv.includes("--check");
+if (check) {
+  runHooks(settings, "doctor", process.argv.slice(2));
+  if (process.argv.includes("--only")) process.exit(0);
+}
 const root = fileURLToPath(new URL("..", import.meta.url));
 const home = homedir();
 const configuredHomes = settings.skillHomes ?? readdirSync(home).filter((n) => /^\.(codex|claude)(-.+)?$/.test(n) && lstatSync(path.join(home,n)).isDirectory()).map((n) => path.join(home,n));
