@@ -305,8 +305,13 @@ def update(args, cfg, state, report):
         job = Path(json.loads(out[out.index('{'):])['root'])
     report['job'] = str(job)
     log(f'Job {job}: {names} onto {target_name} ({target[:10]})')
-    src = job / 'source'
-    git('worktree', 'add', '--detach', src, target)
+    # workenv gives each job a worktree of the checkout; a job without one gets its own.
+    src = job / 'repo'
+    if src.exists():
+        run(['git', '-C', src, 'checkout', '--quiet', '--force', '--detach', target])
+        run(['git', '-C', src, 'clean', '-qfdx', '-e', 'node_modules'])
+    else:
+        git('worktree', 'add', '--detach', src, target)
     try:
         rebase(src, parts, target, target_name, report)
         run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 60)), '--ram', '8'], cwd=job, timeout=3600)
@@ -330,6 +335,8 @@ def update(args, cfg, state, report):
             git('fetch', '--quiet', patch_remote, f'refs/heads/{branch}')
             carry_over = job / 'outputs/carry-over.sql'
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
+        # The web tests run in a browser; upstream's CI installs it the same way.
+        run(['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=src, env=env)
         run(['vp', 'run', 'check:changed', target, '--compact'], cwd=src, env=env, timeout=3600)
         archives = build(src, job, env, ver, release_tag)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
@@ -352,7 +359,8 @@ def update(args, cfg, state, report):
         log(f"Passed: {names} on {target_name} as {report['commit'][:12]}")
         return True
     finally:
-        subprocess.run(['git', '-C', checkout, 'worktree', 'remove', '--force', src])
+        # Leave no rebase in progress; the job's own cleanup removes the worktree and builds.
+        subprocess.run(['git', '-C', src, 'rebase', '--abort'], capture_output=True)
 
 
 def main():
