@@ -40,9 +40,28 @@
     "checkout": "~/t3code-custom",
     "repository": "pingdotgg/t3code",
     "remote": "upstream",
-    "deployedRef": "custom-stable",
-    "reviewModel": "sol",
-    "otherDeployments": [],
-    "customizationsFile": "~/t3-workflows/customizations.json"
+    "patchRemote": "git@github.com:OWNER/PRIVATE-PATCHES.git",
+    "windows": {
+      "ssh": "WINDOWS_SSH_ALIAS",
+      "repo": "C:\\Users\\USER\\t3code-custom"
+    },
+    "release": false,
+    "computers": [
+      {
+        "name": "this-computer"
+      },
+      {
+        "name": "LINUX_SSH_ALIAS",
+        "ssh": "LINUX_SSH_ALIAS",
+        "repo": "/home/USER/t3code-custom"
+      },
+      {
+        "name": "WINDOWS_SSH_ALIAS",
+        "ssh": "WINDOWS_SSH_ALIAS",
+        "repo": "C:\\Users\\USER\\t3code-custom",
+        "windows": true
+      }
+    ],
+    "carryOver": "carry-over:carry-over/prepare-v2.sql"
   }
 }

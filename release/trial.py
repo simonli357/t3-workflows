@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Read/import V2 trial. Never calls the production release controller."""
 import argparse
-from contextlib import contextmanager
-import fcntl
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -42,8 +41,15 @@ def locations(job, source, root):
     return job, source, root
 
 
+# The weekly update also starts the Windows runtime with these settings, so keep them importable there.
+SETTINGS = {'continueThreadsAfterServerUpdate': False, 'linkedEnvironmentsEnabled': False,
+            'idleCompaction': 'off', 'providerInstances': {},
+            'sidebarAutoSettleAfterDays': None, 'sidebarAutoSettleOnMerge': False}
+
+
 @contextmanager
 def locked(root):
+    import fcntl  # Linux only; the Windows check imports this module for its isolation
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / '.lock').open('a') as file:
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -85,6 +91,19 @@ def snapshot(source, target):
             manifest.append({'path': str(relative / name), 'bytes': dst.stat().st_size,
                              'sha256': digest(dst), 'sqliteSnapshot': sqlite})
     return manifest
+
+
+def carry_over(userdata, sql):
+    """Stock upstream refuses the fork's database. Prepare its V2 copy as the switch will: upstream's own
+    snapshot step, then the carry-over SQL. state.sqlite stays as it was."""
+    v2 = Path(userdata) / 'statev2.sqlite'
+    with closing(sqlite3.connect(Path(userdata, 'state.sqlite').resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.execute('PRAGMA auto_vacuum=INCREMENTAL')
+        db.execute('VACUUM INTO ?', (str(v2),))
+    os.chmod(v2, 0o600)
+    with closing(sqlite3.connect(v2)) as db:
+        # sqlite3 shell commands such as .bail are not SQL; executescript stops at the first error anyway.
+        db.executescript(''.join(line for line in sql.splitlines(True) if not line.lstrip().startswith('.')))
 
 
 def isolate_database(path):
@@ -144,9 +163,7 @@ def prepare(args, root):
     userdata.mkdir(parents=True, mode=0o700)
     shutil.copyfile(inputs / 'userdata/state.sqlite', userdata / 'state.sqlite')
     changes = isolate_database(userdata / 'state.sqlite')
-    settings = {'continueThreadsAfterServerUpdate': False, 'linkedEnvironmentsEnabled': False,
-                'idleCompaction': 'off', 'providerInstances': {},
-                'sidebarAutoSettleAfterDays': None, 'sidebarAutoSettleOnMerge': False}
+    settings = dict(SETTINGS)
     save(userdata / 'settings.json', settings)
     environment = str(uuid.uuid4())
     (userdata / 'environment-id').write_text(environment + '\n')
