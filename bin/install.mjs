@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { accounts, defaultAccounts, settings, configPath, expandPath } from "../skills/t3-fork-session/scripts/config.mjs";
+import { syncManagedInstructions } from "./instructions.mjs";
 import { applyAccountInstances, applySharedSettings } from "./shared-settings.mjs";
 const check = process.argv.includes("--check");
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -45,13 +46,42 @@ if (process.platform === "win32") {
   if(!check) chmodSync(path.join(root,"bin","t3w.mjs"),0o755);
   link(path.join(bin,"t3w"),path.join(root,"bin","t3w.mjs"),false);
 }
-const t3Settings = path.join(process.env.T3CODE_HOME ?? settings.connection?.home ?? path.join(home, ".t3"), "userdata", "settings.json");
-const sharedKeys = applySharedSettings(path.join(root, "shared-settings.json"), t3Settings, { check });
+const t3Home = process.env.T3CODE_HOME ?? settings.connection?.home ?? path.join(home, ".t3");
+const t3Settings = path.join(t3Home, "userdata", "settings.json");
+const sharedFile = path.join(root, "shared-settings.json");
+const globalInstructionsFile = settings.globalInstructionsFile
+  ? expandPath(settings.globalInstructionsFile)
+  : path.join(path.dirname(configPath), "global-instructions.md");
+const sharedKeys = applySharedSettings(sharedFile, t3Settings, { check });
 if (check && sharedKeys.length) throw new Error(`Stale shared settings in ${t3Settings}: ${sharedKeys.join(", ")}`);
 if (sharedKeys.length) console.log(`Updated shared settings in ${t3Settings}: ${sharedKeys.join(", ")}`);
 const addedInstances = applyAccountInstances(accounts, t3Settings, { check, expand: expandPath });
 if (check && addedInstances.length) throw new Error(`Missing T3 provider instances in ${t3Settings}: ${addedInstances.join(", ")}`);
 if (addedInstances.length) console.log(`Registered T3 provider instances in ${t3Settings}: ${addedInstances.join(", ")}`);
+const instructionResult = syncManagedInstructions({
+  sharedFile,
+  globalFile: globalInstructionsFile,
+  settingsFile: t3Settings,
+  t3Home,
+  home,
+  accounts,
+  skillHomes: settings.skillHomes,
+  extraFiles: settings.instructionFiles,
+  env: process.env,
+  expand: expandPath,
+  check,
+});
+if (check) {
+  if (instructionResult.migrated) throw new Error(`Unmigrated globalInstructions in ${t3Settings}; run t3w update to migrate to ${globalInstructionsFile}`);
+  if (instructionResult.updatedFiles.length) throw new Error(`Stale managed instructions in: ${instructionResult.updatedFiles.join(", ")}`);
+  if (instructionResult.updatedProfiles.length) throw new Error(`Stale Antigravity profile links/copies: ${instructionResult.updatedProfiles.join(", ")}`);
+  if (instructionResult.clearedSettings.length) throw new Error(`Duplicate server-side instruction keys remain in ${t3Settings}: ${instructionResult.clearedSettings.join(", ")}`);
+} else {
+  if (instructionResult.migrated) console.log(`Migrated globalInstructions to ${globalInstructionsFile}`);
+  for (const file of instructionResult.updatedFiles) console.log(`Updated managed instructions in ${file}`);
+  for (const link of instructionResult.updatedProfiles) console.log(`Synced Antigravity profile rule ${link}`);
+  if (instructionResult.clearedSettings.length) console.log(`Cleared duplicate server-side instruction keys in ${t3Settings}: ${instructionResult.clearedSettings.join(", ")}`);
+}
 if (Array.isArray(settings.enabledAccounts)) {
   const hidden = Object.keys(defaultAccounts).filter((key) => !settings.enabledAccounts.includes(key));
   if (hidden.length) console.log(`Note: enabledAccounts in ${configPath} hides registry accounts: ${hidden.join(", ")}`);

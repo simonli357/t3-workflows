@@ -117,7 +117,7 @@ export async function runUpdate({
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("t3w update [--all]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), applies shared-settings.json, and registers missing T3 providerInstances. --all applies the same update on every linked computer over SSH.");
+    console.log("t3w update [--all]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), syncs shared and per-computer global instructions into each provider's instruction file, applies non-instruction shared-settings.json keys, and registers missing T3 providerInstances. --all applies the same update on every linked computer over SSH.");
   } else {
     const all = args.includes("--all") || args.includes("--all-hosts");
     runUpdate({ all }).catch((error) => { console.error(error.message); process.exitCode = 1; });
