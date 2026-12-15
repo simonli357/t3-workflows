@@ -64,6 +64,27 @@ Run `t3w release` again: when the installed version and ledger already match the
 commit, it checks health and clears the marker without rebuilding; any other
 leftover marker is refused for inspection.
 
+## Move a computer from the fork to upstream, and back
+
+`t3w release switchover --job JOB --runtime DIR --kit DIR` (on Windows also `--desktop-build DIR`)
+replaces the fork (T3 V1) with a build from the weekly upstream update. It checks the disk, stages
+the build beside the running server, stops the server, keeps copies of the small files upstream
+rewrites (settings, secrets, keybindings), moves a leftover `statev2.sqlite` aside, prepares the V2
+copy with the kit's `prepare-v2.sql`, starts the new build and waits for the history import. The kit
+is a private folder; its `kit.py` adds what only this installation needs. The fork's `state.sqlite`
+and runtime stay where they are and are never written. If any step fails, the fork starts again.
+
+`t3w release switchover --job JOB --rollback` goes back with one command. What was written since
+the switch stays in `statev2.before-rollback-*.sqlite`.
+
+On Windows the signed-in desktop session must run it. The whole desktop folder is swapped under the
+installed path, so shortcuts keep working. The new server runs once without the app, because the
+app gives up on a server that is still importing.
+
+Rehearse first: `--rehearsal --prepare` copies this computer's home into the job and starts the fork
+on the copy with its own service or app and port; `--rehearsal` with the normal arguments then
+switches that copy. The live home is only read, through `VACUUM INTO`.
+
 ## Weekly CLI updates
 
 Run `t3w update` and then `t3w install-schedule --clis` on each computer. This schedules
@@ -95,7 +116,9 @@ archives. The Linux runtime starts in the trial sandbox on a snapshot of this co
 `state.sqlite`. The Windows one starts on the computer in `upstream.windows`, in a job there, on a
 snapshot of its data with the trial's isolation, and is then stopped. Stock upstream refuses the
 fork's database, so until the switch `upstream.carryOver` (`BRANCH:FILE` on the patch remote)
-names the SQL that prepares both copies the way the switch will. Each large copy first checks the
+names the SQL that prepares both copies the way the switch will; without it both start from
+`statev2.sqlite`. The migration ledger the trial ends with goes into the build, and a release checks
+each computer's V2 database against it. The Windows desktop app is built too. Each large copy first checks the
 free disk space.
 
 When everything passes, the first series, rebased, is pushed as `patches/v<new>`. Only with

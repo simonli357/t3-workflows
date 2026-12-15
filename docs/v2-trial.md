@@ -50,7 +50,7 @@ for multiple trials; each must use a different port. Source and trial cannot ove
 
 Each generation retains a private `input/userdata` snapshot, file hashes and a
 receipt. Every SQLite file is snapshotted read-only (including an old statev2 file,
-if present); only the V1 state.sqlite is used to initialize this trial. Other files
+if present); the V1 state.sqlite initializes this trial, or statev2.sqlite when the source has no V1 file. Other files
 are copied individually, so this is not a transaction spanning all config files.
 Symlinks and special files are recorded, not followed. Preserve the job with
 `workenv keep` according to workstation policy: inputs can contain private credentials.
