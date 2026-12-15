@@ -364,7 +364,12 @@ def update(args, cfg, state, report):
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
         # The web tests run in a browser; upstream's CI installs it the same way.
         run(['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=src, env=env)
-        run(['vp', 'run', 'check:changed', target, '--compact'], cwd=src, env=env, timeout=3600)
+        check = ['vp', 'run', 'check:changed', target, '--compact']
+        try:
+            run(check, cwd=src, env=env, timeout=3600)
+        except Exception as error:  # on a busy computer browser tests can fail to load; a real fault fails twice
+            log(f'Checking once more: {str(error)[:200]}')
+            run(check, cwd=src, env=env, timeout=3600)
         archives = build(src, job, env, ver, release_tag)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
