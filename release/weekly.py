@@ -29,8 +29,7 @@ import time
 import traceback
 import uuid
 
-from release import GIB, clean_env, node26, read, required_node, save, vacuum
-from trial import carry_over as carry
+from release import GIB, carry_over as carry, clean_env, ledger, node26, read, required_node, save, vacuum
 
 HERE = Path(__file__).resolve().parent
 TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
@@ -156,7 +155,24 @@ def build(src, job, env, ver, release_tag):
              '--resource-monitor-dir', monitor, '--output-dir', out], cwd=src, env=env)
         archives[platform] = out / f't3-{ver}-{key}.{ext}'
     run(['node', 'scripts/smoke-cli-archive.ts', '--archive', archives['linux'], '--expect-version', ver], cwd=src, env=env)
+    archives['desktop'] = desktop(src, job, env, ver, official / f't3-{release_tag[1:]}-win32-x64/resource-monitor', archives['linux'])
     return archives
+
+
+def desktop(src, job, env, ver, monitor, wsl_runtime):
+    """The Windows desktop app of the same commit, as an unpacked folder: `t3w release` swaps it in whole.
+    Upstream cross-builds it on Linux too; its installer would add only registry entries we keep."""
+    reuse = src / 'native/resource-monitor/target/x86_64-pc-windows-msvc/release'
+    reuse.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(next(monitor.rglob('*.exe')), reuse)
+    run(['vp', 'run', '--filter', '@t3tools/desktop', 'build'], cwd=src, env=env)
+    run(['node', 'scripts/build-desktop-artifact.ts', '--platform', 'win', '--target', 'dir', '--arch', 'x64',
+         '--build-version', ver, '--skip-build', '--wsl-runtime', wsl_runtime, '--output-dir', job / 'outputs/desktop'],
+        cwd=src, env={**env, 'T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR': 'true'}, timeout=3600)
+    archive = job / f'outputs/runtimes/t3-{ver}-win32-x64-desktop.zip'
+    run(['zip', '-qr1', archive, '.'], cwd=job / 'outputs/desktop/win-unpacked')
+    shutil.rmtree(job / 'outputs/desktop')
+    return archive
 
 
 def runtime_dir(archive, root, manifest):
@@ -180,20 +196,20 @@ def trial(job, runtime, report, carry_over):
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
-    # The trial starts from state.sqlite alone, so its source is one consistent snapshot of that file,
+    # The trial starts from the database alone, so its source is one consistent snapshot of that file,
     # not the whole live home (logs, session moves, old copies), which would double the disk it needs.
-    live = Path.home() / '.t3/userdata/state.sqlite'
+    live = Path.home() / '.t3/userdata' / ('state.sqlite' if carry_over else 'statev2.sqlite')
     room(job, live.stat().st_size, 'a snapshot of ' + str(live))
     source = job / 'trial-source'
     log(f'Snapshot of {live}')
-    vacuum(live, source / 'userdata/state.sqlite')
-    size = (source / 'userdata/state.sqlite').stat().st_size
+    vacuum(live, source / 'userdata' / live.name)
+    size = (source / 'userdata' / live.name).stat().st_size
     room(job, 2 * size, 'the trial copies')
     run([*TRIAL, 'prepare', '--job', job, '--source-home', source, '--runtime', runtime,
          '--port', port], timeout=3600)
     config = read(job / 'trial/trial.json')
     # The trial keeps an input copy only for `trial verify`, which this check does not run.
-    (Path(config['generation']) / 'input/userdata/state.sqlite').unlink()
+    (Path(config['generation']) / 'input/userdata' / live.name).unlink()
     if carry_over:
         room(job, size, 'the V2 copy')
         # Until the computers switch, the copy is the fork's database, which stock upstream refuses.
@@ -205,11 +221,14 @@ def trial(job, runtime, report, carry_over):
         report['trial'] = json.loads(started[started.index('{'):])
         if not report['trial'].get('healthy'):
             raise Stop('The Linux runtime did not become healthy in the trial sandbox')
+        # What this build leaves in the database's ledger: `t3w release` checks each computer against it.
+        migrations = ledger(Path(config['home']) / 'userdata/statev2.sqlite')
     finally:
         run([*TRIAL, 'stop', '--job', job], check=False)
     # Passed: the copies of this computer's data are no longer needed. A failed trial keeps them for inspection.
     shutil.rmtree(job / 'trial')
     shutil.rmtree(source)
+    return migrations
 
 
 def windows(computer, archive, ver, report, carry_over):
@@ -248,15 +267,17 @@ def release(cfg, archives, runtimes, dry_run, report):
             host, task, remote = computer['ssh'], 't3-weekly-release-' + uuid.uuid4().hex[:8], root.replace('\\', '/')
             script = Path(report['job']) / 'outputs/release.cmd'
             script.write_text('@echo off\r\ncd /d "%~dp0"\r\n'
-                              'powershell -NoProfile -Command "Expand-Archive -Force runtime.zip ."\r\n'
+                              'mkdir desktop & tar -xf runtime.zip & tar -xf desktop.zip -C desktop\r\n'
                               f'copy /y package.json {runtimes["win"].name}\\ >nul\r\n'
                               f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
-                              f' "%~dp0{runtimes["win"].name}" {" ".join(extra)} > release.log 2>&1\r\n'
+                              f' "%~dp0{runtimes["win"].name}" --desktop-build "%~dp0desktop" {" ".join(extra)}'
+                              ' > release.log 2>&1\r\n'
                               # A digit right before >> would name a handle; the space keeps it text.
                               'echo exit=%ERRORLEVEL% >> release.log\r\n')
             run(['scp', '-q', '-o', 'BatchMode=yes', script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json',
                  f'{host}:{remote}/'])
-            run(['scp', '-q', '-o', 'BatchMode=yes', archives['win'], f'{host}:{remote}/runtime.zip'], timeout=1800)
+            for archive, file in (('win', 'runtime.zip'), ('desktop', 'desktop.zip')):
+                run(['scp', '-q', '-o', 'BatchMode=yes', archives[archive], f'{host}:{remote}/{file}'], timeout=1800)
             ssh(host, f'powershell -NoProfile -ExecutionPolicy Bypass -File "{root}\\weekly-release.ps1" -Task {task}')
             deadline = time.monotonic() + 7200
             while 'exit=' not in (done := subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'type "{root}\\release.log"'],
@@ -318,7 +339,10 @@ def update(args, cfg, state, report):
         # Peak need: the build (~6 GiB) and three copies of the compacted database for the trial. When the disk
         # is short, workenv moves older idle jobs to another computer, which can take an hour or more.
         run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600)
-        ver = target_name[1:] if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag[1:]
+        # Named after upstream's version and our commit: the runtime folder must differ from a stock
+        # install of the same version and from last week's patches on it.
+        ver = (target_name[1:] if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag[1:]) \
+            + '+custom.' + run(['git', '-C', src, 'rev-parse', 'HEAD'])[:12]
         node = node26(None, job, required_node(src))
         env = clean_env()
         env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
@@ -345,7 +369,8 @@ def update(args, cfg, state, report):
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
-        trial(job, runtimes['linux'], report, carry_over)
+        manifest['migrations'] = trial(job, runtimes['linux'], report, carry_over)
+        save(runtimes['linux'] / 'package.json', manifest)
         windows(cfg['windows'], archives['win'], ver, report, carry_over)
         runtimes['win'] = job / 'outputs/win' / archives['win'].stem
         (runtimes['win']).mkdir(parents=True)

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Build and release the fork on this computer. No live database rollback.
+"""Build and release the fork on this computer, or install a checked V2 runtime. No live database rollback.
 
-`release switchover` is the one-way V1 -> V2 cutover: it keeps the V1 database untouched next to
-the V2 copy and rolls back by restarting the retained custom runtime, never by restoring a file.
+switchover.py moves a computer from the fork (V1) to V2 and back.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import http.client
 import json
@@ -28,7 +27,6 @@ from repack import repack, read_file
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == 'nt'
 STARTUP_SETTLE_SECONDS = 30
-V2_LINE = 'origin/v2/main'
 ORCHESTRATION_PROTOCOL = 2
 GIB = 1024 ** 3
 PROBE_ERRORS = (OSError, ValueError, http.client.HTTPException)
@@ -115,42 +113,11 @@ def pending_migrations(current, wanted):
     return pending
 
 
-def gib(value):
-    return int(float(value) * GIB)
-
-
-def file_bytes(path):
-    path = Path(path)
-    return path.stat().st_size if path.is_file() else 0
-
-
-def switchover_disk_plan(db, growth_bytes, build_bytes, copy_factor=0.75):
-    """V1 stays in place, V2 copies it, and rollback needs no extra database copy."""
-    v1 = file_bytes(db)
-    if v1 == 0:
-        raise RuntimeError('V1 database is missing: ' + str(db))
-    wal = file_bytes(str(db) + '-wal')
-    # The importer compacts the copy with VACUUM INTO: 8.6 GB of V1 was 5.8 GiB compacted, so
-    # 0.75 is the default bound. The page-level backup fallback can copy the whole file instead.
-    copy = int(v1 * copy_factor)
-    return {'v1Bytes': v1, 'walBytes': wal, 'v2TotalBytes': copy, 'growthBytes': growth_bytes,
-            'buildBytes': build_bytes, 'homeRequiredBytes': v1 + wal + copy + growth_bytes}
-
-
 def free_bytes(path):
     path = Path(path).resolve()
     while not path.exists():
         path = path.parent
     return shutil.disk_usage(path).free
-
-
-def switchover_space(plan, home, job):
-    """The database work happens beside the live home; the build happens in the job."""
-    target = Path(home) / 'userdata'
-    return [{'target': 'home', 'path': str(target), 'freeBytes': free_bytes(target),
-             'requiredBytes': plan['homeRequiredBytes'], 'fits': free_bytes(target) >= plan['homeRequiredBytes']},
-            {'target': 'job', 'path': str(job), 'freeBytes': free_bytes(job),
-             'requiredBytes': plan['buildBytes'], 'fits': free_bytes(job) >= plan['buildBytes']}]
 
 
 # Identity tables must match exactly. Everything else only has to keep every V1 row: a running V2
@@ -209,37 +176,6 @@ def count_check(name, before, after, mode='exact'):
             'delta': None if before is None or after is None else after - before, 'matches': matches}
 
 
-def v2_receipt(home):
-    receipts = sorted((Path(home) / 'userdata/v2-import-receipts').glob('v1-import-*.json'))
-    if not receipts:
-        return None, None
-    return receipts[-1], read(receipts[-1])
-
-
-def wait_v2_import(home, source, seconds, alive=lambda: True):
-    """Lazy transcript import lags the server start; wait on counts, never on a sleep alone."""
-    destination = Path(home) / 'userdata/statev2.sqlite'
-    deadline = time.monotonic() + seconds
-    last = 'statev2.sqlite was not created'
-    while True:
-        if not alive():
-            raise RuntimeError('V2 server exited before the import drained')
-        if destination.exists():
-            try:
-                checks = v2_count_checks(source, destination)
-            except sqlite3.Error as error:
-                last = f'{type(error).__name__}: {error}'
-            else:
-                if all(check['matches'] for check in checks):
-                    return checks
-                last = ', '.join(
-                    f"{check['name']} {check['imported']}/{check['source']}"
-                    for check in checks if not check['matches'])
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f'V2 import did not converge within {seconds:g}s: {last}')
-        time.sleep(min(2, max(0, deadline - time.monotonic())))
-
-
 def prebuilt_runtime(path):
     """Stage a runtime that a separate build job already produced."""
     runtime = Path(path).resolve()
@@ -262,6 +198,19 @@ def vacuum(source, target):
         raise RuntimeError('Snapshot already exists: ' + str(target))
     with database(source) as db:
         db.execute('VACUUM INTO ?', (str(target),))
+
+
+def carry_over(userdata, sql):
+    """Stock upstream refuses the fork's database. Prepare its V2 copy as the switch will: upstream's own
+    snapshot step, then the carry-over SQL. state.sqlite stays as it was."""
+    v2 = Path(userdata) / 'statev2.sqlite'
+    with closing(sqlite3.connect(Path(userdata, 'state.sqlite').resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.execute('PRAGMA auto_vacuum=INCREMENTAL')
+        db.execute('VACUUM INTO ?', (str(v2),))
+    os.chmod(v2, 0o600)
+    with closing(sqlite3.connect(v2)) as db:
+        # sqlite3 shell commands such as .bail are not SQL; executescript stops at the first error anyway.
+        db.executescript(''.join(line for line in sql.splitlines(True) if not line.lstrip().startswith('.')))
 
 
 def check_claim(home, marker=True):
@@ -352,11 +301,17 @@ def required_node(source, override=None):
     return match.group(1)
 
 
+def live_database(args, home):
+    return Path(home) / 'userdata' / ('statev2.sqlite' if args.line == 'v2' else 'state.sqlite')
+
+
 def pinned_commit(args, repo):
+    if args.line == 'v2':
+        return prebuilt_runtime(args.prebuilt_runtime)['commit']
     remote = run(['git', '-C', repo, 'remote', 'get-url', 'origin'], capture=True)
     if not re.search(r'[:/]simonli357/t3code(?:\.git)?$', remote):
         raise RuntimeError('Source origin must be simonli357/t3code')
-    branch = V2_LINE if args.line == 'v2' else 'origin/main'
+    branch = 'origin/main'
     run(['git', '-C', repo, 'fetch', 'origin', branch.split('/', 1)[1]])
     commit = run(['git', '-C', repo, 'rev-parse', '--verify', args.ref + '^{commit}'], capture=True)
     try:
@@ -441,7 +396,7 @@ def build(args, job):
         shutil.copy2(source / 'apps/server/dist-exe/t3', runtime / 't3')
     shutil.copytree(source / 'apps/server/dist/client', runtime / 'client')
     save(runtime / 'package.json', {'name': 't3', 'version': version, 'sourceCommit': commit,
-                                    'line': args.line, 'protocol': ORCHESTRATION_PROTOCOL if args.line == 'v2' else 1,
+                                    'line': args.line, 'protocol': 1,
                                     'migrations': manifest})
     cli = [node, source / 'apps/server/dist/bin.mjs'] if WINDOWS else [runtime / 't3']
     help_text = run([*cli, 'connect', '--help'], env=clean_env(), capture=True)
@@ -456,8 +411,9 @@ def build(args, job):
 def rehearse(built, db, job, limit):
     wanted = built['migrations']
     pending = pending_migrations(ledger(db), wanted)
-    if not pending:
-        return {'pending': [], 'seconds': 0}
+    # The weekly update already started a prebuilt runtime on a copy of real data.
+    if not pending or built['source'] is None:
+        return {'pending': pending, 'seconds': 0}
     copy = job / 'migration-rehearsal.sqlite'
     try:
         print('Taking VACUUM INTO snapshot for pending migrations ' + str([i for i, _ in pending]), flush=True)
@@ -584,7 +540,7 @@ def health(port, version, seconds, stall_ms, logs, alive=lambda: True, ready_sec
                     stalls.append(float(delay))
                     print('Event loop stalled for ' + delay + ' ms', flush=True)
         if time.monotonic() >= deadline:
-            return {'readySeconds': ready, 'seconds': seconds, 'maxProbeMs': round(maximum, 1), 'failedProbes': failed,
+            return {'readySeconds': ready, 'answeredSeconds': round(stable_since - started, 1), 'seconds': seconds, 'maxProbeMs': round(maximum, 1), 'failedProbes': failed,
                     'eventLoopStalls': len(stalls), 'maxEventLoopStallMs': max(stalls, default=0), 'version': version}
         time.sleep(min(1, max(0, deadline - time.monotonic())))
 
@@ -643,22 +599,29 @@ def release_unit(text, runtime):
     return unit[:at] + '\nOOMScoreAdjust=100' + unit[at:]
 
 
+def agent_slice(home):
+    """Upstream V2 runs the agents of each T3 home in a slice of their own."""
+    return 'app-t3code-agents-' + hashlib.sha256(str(Path(home) / 'userdata').encode()).hexdigest()[:12] + '.slice'
+
+
 class Linux:
+    unit = 't3code.service'
     hint = 'systemctl --user start t3code.service'
 
     def __init__(self, home, job, port):
         self.home, self.port, self.job = home, port, job
+        self.slices = ['app-t3code-agents.slice', agent_slice(home)]
         self.link = Path.home() / '.local/bin/t3'
         self.log = home / 'userdata/logs/boot-service.log'
 
     def inspect(self):
-        unit = run(['systemctl', '--user', 'show', 't3code.service', '-p', 'Environment', '-p', 'ExecStart'], capture=True)
+        unit = run(['systemctl', '--user', 'show', self.unit, '-p', 'Environment', '-p', 'ExecStart'], capture=True)
         if str(self.home) not in unit:
-            raise RuntimeError('t3code.service does not select this T3 home')
+            raise RuntimeError(self.unit + ' does not select this T3 home')
         if not self.link.is_symlink():
             raise RuntimeError('Existing t3 launcher must be a symlink')
-        self.unit_file = Path(run(['systemctl', '--user', 'show', 't3code.service', '-p', 'FragmentPath', '--value'], capture=True))
-        if self.unit_file != Path.home() / '.config/systemd/user/t3code.service':
+        self.unit_file = Path(run(['systemctl', '--user', 'show', self.unit, '-p', 'FragmentPath', '--value'], capture=True))
+        if self.unit_file != Path.home() / '.config/systemd/user' / self.unit:
             raise RuntimeError('Unexpected service unit location')
         self.unit_text = self.unit_file.read_text()
         entries = re.findall(r'^ExecStart=(.+) __service-launcher$', self.unit_text, flags=re.M)
@@ -668,10 +631,11 @@ class Linux:
         # Use only the known service and slice. No discovered-process or pattern kill.
 
     def stop(self):
-        run(['systemctl', '--user', 'stop', 't3code.service'], timeout=150)
-        if run(['systemctl', '--user', 'show', 't3code.service', '-p', 'MainPID', '--value'], capture=True) != '0':
+        run(['systemctl', '--user', 'stop', self.unit], timeout=150)
+        if run(['systemctl', '--user', 'show', self.unit, '-p', 'MainPID', '--value'], capture=True) != '0':
             raise RuntimeError('Service did not stop')
-        run(['systemctl', '--user', 'stop', 'app-t3code-agents.slice'], timeout=150)
+        for agents in self.slices:
+            run(['systemctl', '--user', 'stop', agents], timeout=150)
         if run(['ss', '-H', '-ltnp', f'sport = :{self.port}'], capture=True):
             raise RuntimeError('Port is still occupied; no processes killed')
 
@@ -688,10 +652,10 @@ class Linux:
 
     def launch(self):
         # Starts whatever the unit and service-state.json currently select.
-        run(['systemctl', '--user', 'start', 't3code.service'])
+        run(['systemctl', '--user', 'start', self.unit])
 
     def alive(self):
-        return subprocess.run(['systemctl', '--user', 'is-active', '--quiet', 't3code.service']).returncode == 0
+        return subprocess.run(['systemctl', '--user', 'is-active', '--quiet', self.unit]).returncode == 0
 
     running = alive
 
@@ -705,6 +669,8 @@ class Windows:
         self.close_seconds = close_seconds
         self.child = None
         self.closing = False
+        self.env = {}
+        self.prepared = None
         self.hint = f'Start-Process "{self.executable}" in the signed-in desktop session'
 
     def ps(self, action, check=True):
@@ -719,7 +685,17 @@ class Windows:
     def inspect(self):
         self.ps('interactive'); self.ps('inspect')
 
-    def prepare(self, built):
+    def prepare(self, built, desktop=None):
+        if desktop:
+            # A whole unpacked V2 desktop. Copied beside the T3 home first, so the switch itself is two renames.
+            installed = json.loads(read_file(self.resources / 'server.asar', 'package.json'))['version']
+            self.prepared = self.home / 'runtime' / ('desktop-' + built['version'])
+            self.previous = self.home / 'runtime' / ('desktop-' + installed)
+            if not self.prepared.exists():
+                shutil.copytree(desktop, self.prepared)
+                # Keep the installed executable's name, so shortcuts and links to it go on working.
+                next(self.prepared.glob('T3 Code*.exe')).rename(self.prepared / self.executable.name)
+            return self.prepared
         prepared = self.job / 'desktop'; prepared.mkdir()
         self.previous.mkdir()
         for name in ['server.asar', 'app.asar']:
@@ -739,6 +715,9 @@ class Windows:
         self.child = None
 
     def start(self, runtime):
+        if self.prepared:
+            self.swap(runtime, self.previous if runtime == self.prepared else self.prepared)
+            return self.launch()
         # Only two existing ASARs change; original native sidecars stay in place.
         for name in ['server.asar', 'app.asar']:
             temporary = self.resources / (name + '.t3w-release-next')
@@ -746,10 +725,31 @@ class Windows:
             os.replace(temporary, self.resources / name)
         self.launch()
 
+    def swap(self, build, aside):
+        """Put a whole unpacked desktop in place of the installed one, which moves to `aside`."""
+        installed = self.executable.parent
+        for attempt in range(60):  # a closed app's helpers and the virus scanner let go a moment later
+            try:
+                installed.rename(aside)
+                break
+            except PermissionError:
+                if attempt == 59:
+                    raise
+                time.sleep(1)
+        build.rename(installed)
+        # t3w uses the installed version's command. ~/.local/bin/t3 does this on Linux; Windows does not
+        # follow such a link over ssh.
+        cli = self.home / 'runtime/versions' / build.name.removeprefix('desktop-') / 't3.exe'
+        config = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
+        if cli.exists() and not self.env and config.exists():
+            settings = read(config)
+            settings.setdefault('connection', {})['cli'] = str(cli)
+            save(config, settings)
+
     def launch(self):
-        # Starts whichever ASARs are installed.
+        # Starts whichever desktop is installed.
         self.closing = False
-        self.child = subprocess.Popen([str(self.executable)], cwd=self.executable.parent, env=clean_env())
+        self.child = subprocess.Popen([str(self.executable)], cwd=self.executable.parent, env={**clean_env(), **self.env})
 
     def alive(self):
         return self.child is None or self.child.poll() is None
@@ -816,7 +816,7 @@ def ensure_running(controller, port, seconds):
 
 def activate(args, built, job, rehearsal):
     home = Path(args.home).resolve()
-    db = home / 'userdata/state.sqlite'
+    db = live_database(args, home)
     state = home / 'runtime/service-state.json'
     previous_state = read(state) if state.exists() else None
     if previous_state is not None and (previous_state.get('protocol') != 3 or previous_state.get('update')):
@@ -834,7 +834,7 @@ def activate(args, built, job, rehearsal):
     shutil.copytree(built['runtime'], target)
     (target / '.install-complete').write_text(built['version'] + '\n')
     if WINDOWS and not args.isolated:
-        target = controller.prepare(built)
+        target = controller.prepare(built, args.desktop_build)
         previous = controller.previous
     marker = home / 'runtime/t3w-deploy/release-in-progress.json'
     save(marker, {'job': str(job), 'version': built['version'], 'previousVersion': previous_version})
@@ -904,7 +904,7 @@ def finish_interrupted(args, home, job, marker):
     """A marker left behind a release that is already installed is cleared by a health check, not a rebuild."""
     version = str(read(marker).get('version'))
     package = home / 'runtime/versions' / version / 'package.json'
-    db = home / 'userdata/state.sqlite'
+    db = live_database(args, home)
     wanted = read(package) if package.is_file() else {}
     installed = installed_version(args, home)
     if (installed != version or ledger(db) != wanted.get('migrations')
@@ -933,186 +933,6 @@ def finish_interrupted(args, home, job, marker):
     return {'status': 'healthy', 'health': result}
 
 
-def switchover_activate(args, built, job, plan):
-    """V1 stays; V2 copies it; rollback restarts the retained runtime and never restores a file."""
-    home = Path(args.home).resolve()
-    db = home / 'userdata/state.sqlite'
-    destination = home / 'userdata/statev2.sqlite'
-    if destination.exists():
-        raise RuntimeError('V2 state already exists at ' + str(destination) +
-                           '; it may hold newer data. Inspect it instead of importing over it.')
-    state = home / 'runtime/service-state.json'
-    previous_state = read(state) if state.exists() else None
-    if previous_state is not None and (previous_state.get('protocol') != 3 or previous_state.get('update')):
-        raise RuntimeError('Launcher protocol differs or a launcher update is pending')
-    if args.isolated and previous_state is None:
-        raise RuntimeError('Isolated switchover needs runtime/service-state.json naming the retained version')
-    previous_version = running_version(args, previous_state)
-    if previous_state is not None and previous_state['activeVersion'] != previous_version:
-        raise RuntimeError('Running version differs from launcher selection; finish the existing release first')
-    previous = home / 'runtime/versions' / previous_version
-    if not previous.is_dir():
-        raise RuntimeError('Retained custom runtime is missing: ' + str(previous))
-    controller = controller_for(args, home, job)
-    if not args.isolated:
-        controller.inspect()
-    target = home / 'runtime/versions' / built['version']
-    if target.exists():
-        raise RuntimeError('Version already installed; refusing to overwrite: ' + str(target))
-    if WINDOWS and not args.isolated:
-        target = controller.prepare(built)
-        previous = controller.previous
-    else:
-        shutil.copytree(built['runtime'], target)
-    (target / '.install-complete').write_text(built['version'] + '\n')
-    marker = home / 'runtime/t3w-deploy/switchover-in-progress.json'
-    save(marker, {'job': str(job), 'version': built['version'], 'previousVersion': previous_version,
-                  'statev2': str(destination)})
-    logs = {p: p.stat().st_size for p in (home / 'userdata/logs').glob('**/*.log')}
-    logs[controller.log] = controller.log.stat().st_size if controller.log.exists() else 0
-    before = fingerprint(db)
-    try:
-        controller.stop()
-        # Nothing may touch the V1 file between the stop and the V2 import.
-        if fingerprint(db) != before:
-            raise RuntimeError('V1 ledger or schema changed while stopping the server')
-        if previous_state is not None:
-            # The service launcher starts the version named here; rollback restores the previous selection.
-            save(state, {'protocol': 3, 'activeVersion': built['version']})
-        controller.start(target)
-        result = health(args.port, built['version'], args.health_seconds, args.stall_ms, logs,
-                        controller.alive, args.ready_seconds, ORCHESTRATION_PROTOCOL)
-        receipt_path, receipt = v2_receipt(home)
-        if receipt is None:
-            raise RuntimeError('V2 started without writing an import receipt')
-        expected_ledger = [f'{i}:{name}' for i, name in before['migrations']]
-        if receipt['snapshot']['ledger'] != expected_ledger:
-            raise RuntimeError('Import receipt ledger differs from the V1 ledger that was stopped')
-        if receipt['source']['path'] != str(db):
-            raise RuntimeError('Import receipt names a different V1 database: ' + receipt['source']['path'])
-        counts = wait_v2_import(home, db, args.import_seconds, controller.alive)
-        if fingerprint(db) != before:
-            raise RuntimeError('V2 modified the V1 database; refusing to record a healthy switchover')
-        # Durable cutover record: rollback needs the retained version and the V1 fingerprint.
-        save(home / 'runtime/t3w-deploy/switchover.json',
-             {'version': built['version'], 'previousVersion': previous_version, 'v1': before,
-              'v1Path': str(db), 'statev2': str(destination), 'receipt': str(receipt_path),
-              'switchedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
-        marker.unlink()
-        return {'status': 'healthy', 'line': 'v2', 'health': result, 'counts': counts,
-                'receipt': str(receipt_path), 'statev2': str(destination),
-                'rollback': {'version': previous_version, 'runtime': str(previous),
-                             'restore': 'restart the retained runtime; V1 is never rewritten',
-                             'note': 'V2-only writes stay in statev2.sqlite and do not return to V1'}}
-    except Exception as error:
-        try:
-            controller.stop()
-            # V1 is the rollback point and must still be byte-for-byte the file V2 imported from.
-            if fingerprint(db) != before:
-                raise RuntimeError('V1 ledger or schema changed; do not restore over it. Server is stopped. '
-                                   'Inspect statev2.sqlite and the V1 database. ' + str(error)) from error
-            if previous_state is not None:
-                save(state, previous_state)
-            controller.start(previous)
-            health(args.port, previous_version, min(args.health_seconds, 10), args.stall_ms, {},
-                   controller.alive, args.ready_seconds)
-            kept = destination.exists()
-            marker.unlink()
-            raise RuntimeError('Switchover failed; rolled back to ' + previous_version + ' with an untouched V1 '
-                               'database. ' + ('statev2.sqlite is retained for inspection; V2-only writes stay '
-                                              'in it and are not restored to V1. ' if kept else '') + str(error)) from error
-        finally:
-            if args.isolated:
-                controller.stop()
-    finally:
-        if args.isolated:
-            controller.stop()
-
-
-def switchover(args, root):
-    home = Path(args.home).resolve()
-    db = home / 'userdata/state.sqlite'
-    plan = switchover_disk_plan(db, gib(args.disk_growth_gib), gib(args.build_disk_gib), args.disk_copy_factor)
-    space = switchover_space(plan, home, root)
-    print(json.dumps({'diskPlan': plan, 'space': space}, indent=2), flush=True)
-    if not args.skip_disk_check and not all(check['fits'] for check in space):
-        short = [f"{check['target']} needs {check['requiredBytes'] / GIB:.1f} GiB, "
-                 f"has {check['freeBytes'] / GIB:.1f} GiB" for check in space if not check['fits']]
-        raise RuntimeError('Switchover preflight failed; no service was stopped: ' + '; '.join(short))
-    job = root / ('switchover-' + time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
-    job.mkdir(mode=0o700)
-    save(job / 'preflight.json', {'diskPlan': plan, 'space': space})
-    print('Switchover work and result: ' + str(job), flush=True)
-    with host_lock(home):
-        built = prebuilt_runtime(args.prebuilt_runtime) if args.prebuilt_runtime else build(args, job)
-        if built.get('line') not in (None, 'v2'):
-            raise RuntimeError('Switchover base must be the V2 line, not ' + str(built.get('line')))
-        if args.prebuilt_runtime is None:
-            built['line'] = 'v2'
-        save(job / 'build.json', built)
-        try:
-            result = switchover_activate(args, built, job, plan)
-        except Exception as error:
-            save(job / 'result.json', {'status': 'failed', 'error': str(error), 'build': built})
-            raise
-        save(job / 'result.json', {**result, 'build': built})
-        print(f"Switched to {built['version']}; {len(result['counts'])} count checks match. "
-              f"Result: {job / 'result.json'}", flush=True)
-
-
-def switchover_rollback(args, root):
-    """Restart the retained custom runtime. V2 writes stay in statev2; no file is restored."""
-    home = Path(args.home).resolve()
-    record_path = home / 'runtime/t3w-deploy/switchover.json'
-    if not record_path.exists():
-        raise RuntimeError('No switchover record at ' + str(record_path) + '; refusing to guess a rollback target')
-    record = read(record_path)
-    db = home / 'userdata/state.sqlite'
-    if str(db) != record.get('v1Path'):
-        raise RuntimeError('Switchover record names a different V1 database')
-    state = home / 'runtime/service-state.json'
-    previous_state = read(state) if state.exists() else None
-    if previous_state is None or previous_state.get('activeVersion') != record['version']:
-        raise RuntimeError('Launcher is not running the switched V2 version; finish or inspect that release first')
-    previous = home / 'runtime/versions' / record['previousVersion']
-    if not previous.is_dir():
-        raise RuntimeError('Retained custom runtime is missing: ' + str(previous))
-    controller = controller_for(args, home, root)
-    if not args.isolated:
-        controller.inspect()
-    current = fingerprint(db)
-    if current != record['v1']:
-        raise RuntimeError('V1 database changed since the switchover; do not restart over it. '
-                           'Inspect statev2.sqlite and the V1 file before rolling back.')
-    job = root / ('rollback-' + time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
-    job.mkdir(mode=0o700)
-    controller.stop()
-    if fingerprint(db) != record['v1']:
-        raise RuntimeError('V1 database changed while stopping V2; server is stopped')
-    save(state, {'protocol': 3, 'activeVersion': record['previousVersion']})
-    controller.start(previous)
-    try:
-        result = health(args.port, record['previousVersion'], args.health_seconds, args.stall_ms, {},
-                        controller.alive, args.ready_seconds, 1)
-    except Exception as error:
-        save(job / 'result.json', {'status': 'failed', 'error': str(error), 'record': record})
-        raise RuntimeError('Retained runtime did not become healthy: ' + str(error)) from error
-    finally:
-        if args.isolated:
-            controller.stop()
-    statev2 = Path(record['statev2'])
-    result = {'status': 'rolled-back', 'activeVersion': record['previousVersion'], 'health': result,
-              'statev2': str(statev2), 'statev2Present': statev2.exists(),
-              'statev2Bytes': file_bytes(statev2),
-              'v2WritesRetained': 'V2-only threads, messages and workers remain in statev2.sqlite '
-                                  'and are not written back to V1'}
-    save(job / 'result.json', result)
-    record['rolledBackAt'] = time.strftime('%Y-%m-%dT%H:%M:%S%z')
-    save(record_path, record)
-    print(json.dumps(result, indent=2), flush=True)
-    return result
-
-
 def default_repo():
     conventional = Path.home() / 't3code-custom'
     config = Path.home() / '.config/workenv/windows-jobs.json'
@@ -1126,10 +946,9 @@ def default_repo():
 
 def parser():
     p = argparse.ArgumentParser(description='Build fork main, rehearse migrations, activate locally and check health.')
-    p.add_argument('mode', nargs='?', choices=['release', 'switchover'], default='release',
-                   help='release: custom line; switchover: one-way V1 -> V2 cutover for this host')
-    p.add_argument('--ref', default=None, help='Commit to release; defaults to origin/main or origin/v2/main')
-    p.add_argument('--line', choices=['custom', 'v2'], default='custom')
+    p.add_argument('--ref', default='origin/main', help='Commit of the custom line to release')
+    p.add_argument('--line', choices=['custom', 'v2'], default='custom',
+                   help='custom: build the fork; v2: install --prebuilt-runtime on a switched computer')
     p.add_argument('--repo', default=default_repo())
     p.add_argument('--home', default=str(Path.home() / '.t3'))
     p.add_argument('--job', default=os.environ.get('T3_WORKSPACE_JOB_ROOT'))
@@ -1137,8 +956,6 @@ def parser():
     p.add_argument('--node-version', help='Override the Node release the source pins')
     p.add_argument('--port', type=int, default=3773)
     p.add_argument('--migration-seconds', type=float, default=60)
-    p.add_argument('--import-seconds', type=float, default=1800,
-                   help='Budget for the lazy V1 transcript import to reach matching counts')
     p.add_argument('--ready-seconds', type=float, default=900, help='Startup budget including 30 seconds of responsive descriptor and web probes')
     p.add_argument('--health-seconds', type=float, default=120)
     p.add_argument('--stall-ms', type=float, default=2000, help='Per-probe HTTP timeout; slower probes and event-loop stalls are counted')
@@ -1146,20 +963,10 @@ def parser():
                    help='Health fails only after this long without one successful probe')
     p.add_argument('--close-seconds', type=float, default=600,
                    help='Windows: longest wait for the desktop to close by itself; never forced')
-    p.add_argument('--disk-growth-gib', type=float, default=2.0,
-                   help='WAL and V2 growth kept free beside the live home')
-    p.add_argument('--build-disk-gib', type=float, default=3.0,
-                   help='Free space the build job needs on its own filesystem')
-    p.add_argument('--disk-copy-factor', type=float, default=0.75,
-                   help='Share of the V1 file the compacted V2 copy is allowed (VACUUM INTO measured at 0.67)')
-    p.add_argument('--skip-disk-check', action='store_true',
-                   help='Rehearsal only: proceed in a copied home whose sizes are not live-shaped')
     p.add_argument('--native-upgrade', action='store_true',
                    help='Allow the V2 build to replace changed native sidecars in the staging copy')
-    p.add_argument('--prebuilt-runtime',
-                   help='Stage an already-built runtime directory instead of building (switchover or --line v2)')
-    p.add_argument('--rollback', action='store_true',
-                   help='Switchover only: restart the retained custom runtime; V2 writes stay in statev2')
+    p.add_argument('--prebuilt-runtime', help='V2: unpacked runtime the weekly update built and checked')
+    p.add_argument('--desktop-build', help='V2 on Windows: unpacked desktop app of the same build')
     p.add_argument('--desktop', default=str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Programs/t3code/T3 Code (Alpha).exe'))
     p.add_argument('--dry-run', action='store_true', help='Print real-host steps; no build/install/restart')
     p.add_argument('--isolated', action='store_true', help='Use only an existing copied home under --job; stop owned test process on exit')
@@ -1171,54 +978,29 @@ def main(argv=None):
     args = parser().parse_args(argv)
     if WINDOWS:
         normal_priority()
-    args.ref = args.ref or (V2_LINE if args.line == 'v2' else 'origin/main')
-    if args.mode == 'switchover' and args.line != 'v2':
-        args.line = 'v2'
-        args.ref = args.ref if args.ref != 'origin/main' else V2_LINE
-    if args.prebuilt_runtime and args.mode != 'switchover' and args.line != 'v2':
-        raise RuntimeError('--prebuilt-runtime only applies to switchover and V2 releases')
-    if args.rollback and args.mode != 'switchover':
-        raise RuntimeError('--rollback only applies to switchover')
+    if (args.line == 'v2') != bool(args.prebuilt_runtime):
+        raise RuntimeError('--line v2 and --prebuilt-runtime go together')
+    if args.line == 'v2' and WINDOWS and not args.desktop_build:
+        raise RuntimeError('--desktop-build must name the unpacked desktop app of the same build')
+    record = Path(args.home) / 'runtime/t3w-deploy/switchover.json'
+    if args.line == 'custom' and record.exists() and 'kept' in read(record) and not read(record).get('rolledBackAt'):
+        raise RuntimeError('This computer left the fork; its updates come from t3w release weekly. '
+                           'To go back to the fork: t3w release switchover --rollback')
+    if args.line == 'v2' and not live_database(args, args.home).exists():
+        raise RuntimeError('This computer is not on V2 yet; run t3w release switchover first')
     thresholds = [args.migration_seconds, args.ready_seconds, args.health_seconds, args.stall_ms,
                   args.unresponsive_seconds, args.close_seconds]
-    if args.mode == 'switchover':
-        thresholds.append(args.import_seconds)
     if min(thresholds) <= 0 or not 1024 <= args.port <= 65535:
         raise RuntimeError('Thresholds must be positive; port must be 1024..65535')
     if sys.platform not in ['linux', 'win32'] or platform.machine().lower() not in ['x86_64', 'amd64']:
         raise RuntimeError('This release command supports the existing Linux x64 and Windows x64 installs')
     home = Path(args.home).resolve()
     if args.dry_run:
-        if args.mode == 'switchover':
-            if args.rollback:
-                print(json.dumps({'command': 't3w release switchover --rollback', 'home': str(home),
-                    'steps': ['read runtime/t3w-deploy/switchover.json for the retained version and V1 fingerprint',
-                              'refuse when the V1 ledger or schema moved or the launcher is not on V2',
-                              'stop only the known service/processes; never restore or delete a database',
-                              'select the retained custom runtime, start it and require protocol 1 plus HTTP health',
-                              'record that V2-only writes stay in statev2.sqlite and are not returned to V1']}, indent=2))
-                check_claim(home)
-                return
-            print(json.dumps({'command': 't3w release switchover', 'ref': args.ref, 'home': str(home),
-                'steps': ['measure V1 file + WAL + the V2 copy + growth, and the build job on its own filesystem',
-                          'refuse when either filesystem is short; stop nothing until the build exists',
-                          'build v2/main (or stage --prebuilt-runtime) and pin its commit',
-                          'lock runtime/t3w-deploy/host.lock; refuse unfinished deployment claims',
-                          'record V1 ledger and schema; stop t3code.service then app-t3code-agents.slice',
-                          'refuse if the V1 ledger or schema moved while stopping',
-                          'start V2; V2 writes statev2.sqlite and an import receipt beside the untouched V1 file',
-                          f'check protocol {ORCHESTRATION_PROTOCOL}, exact version, HTTP and web client; wait up to {args.import_seconds:g}s for counts',
-                          'compare threads, messages, projects, workers, owners and custom tables with V1',
-                          'on failure: stop V2, prove V1 is unchanged, restart the retained custom runtime',
-                          'never restore over V1 or delete statev2: post-cutover V2 writes stay there'],
-                'windows': 'In signed-in desktop PowerShell: node "$HOME\\t3-workflows\\bin\\t3w.mjs" release switchover'}, indent=2))
-            check_claim(home)
-            return
         staged = prebuilt_runtime(args.prebuilt_runtime) if args.prebuilt_runtime else None
         print(json.dumps({'command': 't3w release', 'ref': args.ref, 'home': str(home),
             'steps': [f"stage the checked runtime {staged['runtime']} ({staged['version']}, {staged['commit'][:12]})"
                       if staged else 'fetch fork main; pin commit; build web/server/build-exe with Node 26.8.2',
-                      f'VACUUM INTO job copy if migrations pending; refuse failure or >{args.migration_seconds}s; delete copy',
+                      'refuse a migration ledger that does not continue the live V2 one' if staged else f'VACUUM INTO job copy if migrations pending; refuse failure or >{args.migration_seconds}s; delete copy',
                       'lock runtime/t3w-deploy/host.lock; refuse unfinished deployment claims',
                       'stage a new version; stop t3code.service then app-t3code-agents.slice; switch; start' if not WINDOWS else 'interactive desktop: captured PID close; swap repacked server.asar/app.asar; start',
                       f'wait up to {args.ready_seconds:g}s for readiness; then check HTTP and exact version for {args.health_seconds}s; '
@@ -1261,13 +1043,6 @@ def main(argv=None):
         return
     if WINDOWS and not args.isolated:
         run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', HERE / 'windows.ps1', '-Action', 'interactive'])
-    if args.mode == 'switchover':
-        if args.rollback:
-            if args.isolated and args.port == 3773:
-                raise RuntimeError('Use a separate port for --isolated')
-            os.makedirs(home / 'runtime/t3w-deploy', exist_ok=True)
-            return switchover_rollback(args, root)
-        return switchover(args, root)
     marker = home / 'runtime/t3w-deploy/release-in-progress.json'
     with host_lock(home, marker=False):
         if marker.exists():
@@ -1275,9 +1050,9 @@ def main(argv=None):
         job = root / ('release-' + time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6])
         job.mkdir(mode=0o700)
         print('Release work and result: ' + str(job), flush=True)
-        before = ledger(home / 'userdata/state.sqlite')
+        before = ledger(live_database(args, home))
         built = prebuilt_runtime(args.prebuilt_runtime) if args.prebuilt_runtime else build(args, job)
-        rehearsal = rehearse(built, home / 'userdata/state.sqlite', job, args.migration_seconds)
+        rehearsal = rehearse(built, live_database(args, home), job, args.migration_seconds)
         rehearsal['before'] = before
         save(job / 'rehearsal.json', rehearsal)
         try:

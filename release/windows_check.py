@@ -15,16 +15,15 @@ import sys
 import time
 import zipfile
 
-from release import descriptor, save, vacuum
-from trial import SETTINGS, carry_over, isolate_database
+from release import carry_over, descriptor, save, vacuum
+from trial import SETTINGS, isolate_database
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--archive', required=True)
     p.add_argument('--version', required=True)
-    p.add_argument('--source', default=str(Path.home() / '.t3/userdata/state.sqlite'))
-    p.add_argument('--carry-over', help='SQL that prepares the V2 copy of a fork database, as the switch will')
+    p.add_argument('--carry-over', help='Before the switch: SQL that prepares the V2 copy of the fork database')
     p.add_argument('--ready-seconds', type=float, default=900)
     args = p.parse_args()
     job = Path(__file__).resolve().parent
@@ -35,10 +34,11 @@ def main():
     home = job / 'home'
     for folder in ('userdata', 'host-home', 'appdata', 'localappdata', 'tmp'):
         (home / folder).mkdir(parents=True)
-    vacuum(args.source, home / 'userdata/state.sqlite')
-    changes = isolate_database(home / 'userdata/state.sqlite')
+    db = home / 'userdata' / ('state.sqlite' if args.carry_over else 'statev2.sqlite')
+    vacuum(Path.home() / '.t3/userdata' / db.name, db)
+    changes = isolate_database(db)
     if args.carry_over:
-        carry_over(home / 'userdata', Path(args.carry_over).read_text())
+        carry_over(home / 'userdata', Path(args.carry_over).read_text(encoding='utf-8'))
     save(home / 'userdata/settings.json', SETTINGS)
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read/import V2 trial. Never calls the production release controller."""
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -36,9 +36,14 @@ def locations(job, source, root):
         raise RuntimeError('Trial must be a separate directory inside an existing job')
     if inside(root, source) or inside(source, root):
         raise RuntimeError('Source and trial must not overlap')
-    if not (source / 'userdata/state.sqlite').is_file():
-        raise RuntimeError('Explicit source home must contain userdata/state.sqlite')
+    if not database_name(source):
+        raise RuntimeError('Explicit source home must contain userdata/state.sqlite or statev2.sqlite')
     return job, source, root
+
+
+def database_name(home):
+    """The V1 database, which the runtime imports, or on its own the V2 database of a switched computer."""
+    return next((name for name in ('state.sqlite', 'statev2.sqlite') if (home / 'userdata' / name).is_file()), None)
 
 
 # The weekly update also starts the Windows runtime with these settings, so keep them importable there.
@@ -91,19 +96,6 @@ def snapshot(source, target):
             manifest.append({'path': str(relative / name), 'bytes': dst.stat().st_size,
                              'sha256': digest(dst), 'sqliteSnapshot': sqlite})
     return manifest
-
-
-def carry_over(userdata, sql):
-    """Stock upstream refuses the fork's database. Prepare its V2 copy as the switch will: upstream's own
-    snapshot step, then the carry-over SQL. state.sqlite stays as it was."""
-    v2 = Path(userdata) / 'statev2.sqlite'
-    with closing(sqlite3.connect(Path(userdata, 'state.sqlite').resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        db.execute('PRAGMA auto_vacuum=INCREMENTAL')
-        db.execute('VACUUM INTO ?', (str(v2),))
-    os.chmod(v2, 0o600)
-    with closing(sqlite3.connect(v2)) as db:
-        # sqlite3 shell commands such as .bail are not SQL; executescript stops at the first error anyway.
-        db.executescript(''.join(line for line in sql.splitlines(True) if not line.lstrip().startswith('.')))
 
 
 def isolate_database(path):
@@ -161,8 +153,9 @@ def prepare(args, root):
     home = generation / 'home'
     userdata = home / 'userdata'
     userdata.mkdir(parents=True, mode=0o700)
-    shutil.copyfile(inputs / 'userdata/state.sqlite', userdata / 'state.sqlite')
-    changes = isolate_database(userdata / 'state.sqlite')
+    db = database_name(inputs)
+    shutil.copyfile(inputs / 'userdata' / db, userdata / db)
+    changes = isolate_database(userdata / db)
     settings = dict(SETTINGS)
     save(userdata / 'settings.json', settings)
     environment = str(uuid.uuid4())
