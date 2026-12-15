@@ -40,6 +40,7 @@ def confine(home, runtime):
                               ('/usr', read), ('/lib', read), ('/lib64', read), ('/bin', read),
                               ('/etc/ld.so.cache', 4), ('/etc/localtime', 4),
                               ('/etc/ssl/openssl.cnf', 4), ('/etc/ssl/certs', read),
+                              ('/etc/t3code/policy.json', 4),  # T3 does not start when it cannot read this
                               ('/dev/null', 6), ('/dev/urandom', 4), ('/dev/random', 4),
                               # T3 identifies its own process by boot id and /proc/<pid>/stat;
                               # execve keeps this pid, and other processes stay unreadable.

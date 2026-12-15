@@ -10,13 +10,18 @@ if ($Action -eq 'interactive') {
 }
 function DesktopProcesses {
     $name = [WildcardPattern]::Escape([IO.Path]::GetFileNameWithoutExtension($Executable))
-    @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Executable })
+    # Windows can keep listing a process that has exited, when the kernel does not let go of it.
+    @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $Executable -and !$_.HasExited })
 }
-function WaitClosed {
+function WaitClosed([int]$Server = 0) {
     # Closed is a state, not an event: a close that finishes late or was already done counts.
     $deadline = (Get-Date).AddSeconds($CloseSeconds)
+    $gone = $null
     while ((DesktopProcesses).Count -or @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue).Count) {
         if ((Get-Date) -ge $deadline) { throw "Desktop did not close within $CloseSeconds seconds; no force used" }
+        # The server we closed has exited, so its data is safe; the app can still wait minutes for Windows to let go of it.
+        if ($Server -and !$gone -and !(Get-Process -Id $Server -ErrorAction SilentlyContinue | Where-Object { !$_.HasExited })) { $gone = Get-Date }
+        if ($gone -and (Get-Date) -ge $gone.AddSeconds(60)) { DesktopProcesses | Stop-Process -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
     }
 }
@@ -44,4 +49,4 @@ if ($Action -eq 'inspect') { exit 0 }
 if ($Action -ne 'stop') { throw 'Unknown action' }
 & taskkill.exe /PID $parent.ProcessId | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Graceful desktop close failed' }
-WaitClosed
+WaitClosed $backend.ProcessId

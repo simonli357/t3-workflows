@@ -61,7 +61,8 @@ def controller(args, home, job):
         it = release.Windows(home, job, args.port, args.desktop, args.close_seconds)
         if args.rehearsal:
             # Its own browser profile: Electron allows one app per profile.
-            it.env = {'T3CODE_HOME': str(home), 'T3CODE_PORT': str(args.port), 'APPDATA': str(job / 'appdata')}
+            it.env = {'T3CODE_HOME': str(home), 'T3CODE_PORT': str(args.port), 'APPDATA': str(job / 'appdata'),
+                      'T3_WORKFLOWS_CONFIG': str(job / 'workflows/config.json')}
         return it
     it = release.Linux(home, job, args.port)
     if args.rehearsal:
@@ -76,7 +77,8 @@ def prepare(args, home, job):
     need = live_bytes(LIVE / 'userdata/state.sqlite')
     if free_bytes(job) < 3 * need + 10 * GIB:
         raise RuntimeError(f'The rehearsal needs {(3 * need) / GIB + 10:.0f} GiB free in the job')
-    (home / 'userdata/logs').mkdir(parents=True, mode=0o700)
+    # On Windows 0700 would shut the app out of files a command over ssh writes; the profile is private already.
+    (home / 'userdata/logs').mkdir(parents=True, mode=0o777 if WINDOWS else 0o700)
     try:
         shutil.copytree(LIVE / 'userdata', home / 'userdata', dirs_exist_ok=True, symlinks=True,
                         ignore=shutil.ignore_patterns(*NOT_COPIED))

@@ -113,6 +113,13 @@ export class T3Client {
   async connect() {
     await this.detect();
     if (!this.token) {
+      // The command opens this home's database, and a newer one migrates it: only ever the home this server runs on.
+      const runtime = path.join(this.home, "userdata", "server-runtime.json");
+      const { hostname, port } = new URL(this.server);
+      if (["127.0.0.1", "localhost"].includes(hostname) && existsSync(runtime)) {
+        const running = JSON.parse(readFileSync(runtime, "utf8")).port;
+        requireValue(String(running) === port, `${this.home} belongs to the T3 on port ${running}, not to ${this.server}. Set T3CODE_HOME to that server's home.`);
+      }
       const issued = JSON.parse((await promisify(execFile)(this.cli, ["auth", "session", "issue", "--base-dir", this.home, "--ttl", "15m", "--label", "T3 fork skill", "--json"], { encoding: "utf8", timeout: 30000 })).stdout);
       this.token = issued.token;
       this.authSessionId = issued.sessionId;
