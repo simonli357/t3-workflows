@@ -43,7 +43,7 @@ test("check each enabled login, including missing and stale instances", () => {
   providers.pop();
   providers.push({ ...ready, instanceId: "stale", version: "1.2.2" },
     { ...ready, instanceId: "XL", driver: "claudeAgent", status: "warning", auth: { status: "unauthenticated" } },
-    { ...ready, instanceId: "unclear", auth: { status: "unknown" } });
+    { ...ready, instanceId: "unclear", driver: "claudeAgent", auth: { status: "unknown" } });
   assert.deepEqual(accountFailures(settings, providers, versions), [
     "second missing from T3", "antigravity missing from T3", "stale T3 uses 1.2.2, expected 1.2.3",
     "XL warning (unauthenticated)", "unclear ready (unknown)",
