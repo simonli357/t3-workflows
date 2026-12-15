@@ -252,7 +252,8 @@ def release(cfg, archives, runtimes, dry_run, report):
                               f'copy /y package.json {runtimes["win"].name}\\ >nul\r\n'
                               f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
                               f' "%~dp0{runtimes["win"].name}" {" ".join(extra)} > release.log 2>&1\r\n'
-                              'echo exit=%ERRORLEVEL%>> release.log\r\n')
+                              # A digit right before >> would name a handle; the space keeps it text.
+                              'echo exit=%ERRORLEVEL% >> release.log\r\n')
             run(['scp', '-q', '-o', 'BatchMode=yes', script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json',
                  f'{host}:{remote}/'])
             run(['scp', '-q', '-o', 'BatchMode=yes', archives['win'], f'{host}:{remote}/runtime.zip'], timeout=1800)
