@@ -728,12 +728,12 @@ class Windows:
     def swap(self, build, aside):
         """Put a whole unpacked desktop in place of the installed one, which moves to `aside`."""
         installed = self.executable.parent
-        for attempt in range(60):  # a closed app's helpers and the virus scanner let go a moment later
+        for attempt in range(600):  # Windows can keep a closed app's files locked for minutes
             try:
                 installed.rename(aside)
                 break
             except PermissionError:
-                if attempt == 59:
+                if attempt == 599:
                     raise
                 time.sleep(1)
         build.rename(installed)
