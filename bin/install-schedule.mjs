@@ -34,7 +34,7 @@ After=network-online.target
 Type=oneshot
 Environment="PATH=${searchPath}"
 ExecStart="${clis ? process.execPath : "/usr/bin/python3"}" "${script}"
-TimeoutStartSec=${clis ? "25min" : "5h"}
+TimeoutStartSec=${clis ? "25min" : "8h"}
 `);
   writeFileSync(path.join(directory, name + ".timer"), `[Unit]
 Description=${clis ? "Weekly T3 CLI updates" : "Weekly T3 upstream update"}

@@ -314,7 +314,9 @@ def update(args, cfg, state, report):
         git('worktree', 'add', '--detach', src, target)
     try:
         rebase(src, parts, target, target_name, report)
-        run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 60)), '--ram', '8'], cwd=job, timeout=3600)
+        # Peak need: the build (~6 GiB) and three copies of the compacted database for the trial. When the disk
+        # is short, workenv moves older idle jobs to another computer, which can take an hour or more.
+        run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600)
         ver = target_name[1:] if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag[1:]
         node = node26(None, job, required_node(src))
         env = clean_env()
