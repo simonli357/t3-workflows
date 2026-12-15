@@ -51,7 +51,7 @@ export function accountFailures(settings, providers, versions) {
   const failures = [];
   const configured = { ...settings.providerInstances };
   for (const driver of Object.keys(releases)) {
-    configured[driver] ??= { driver, enabled: settings.providers[driver]?.enabled };
+    configured[driver] ??= { driver, enabled: settings.providers?.[driver]?.enabled };
   }
   for (const [id, entry] of Object.entries(configured)) {
     if (entry.enabled && Object.hasOwn(releases, entry.driver) &&
@@ -61,8 +61,8 @@ export function accountFailures(settings, providers, versions) {
   }
   for (const p of providers) {
     if (!p.enabled || !Object.hasOwn(releases, p.driver)) continue;
-    // Codex API-key profiles (DeepSeek) have no OpenAI login.
-    const key = p.driver === "codex" && p.auth.type === "apiKey" && p.auth.status === "unknown";
+    // Codex profiles on another provider (DeepSeek) have no OpenAI login. T3 V1 calls them apiKey; V2 gives no type.
+    const key = p.driver === "codex" && ["apiKey", undefined].includes(p.auth.type) && p.auth.status === "unknown";
     if (p.status !== "ready" || !(key || p.auth.status === "authenticated")) {
       failures.push(p.instanceId + " " + p.status + " (" + p.auth.status + ")");
     } else if (versions[p.driver] && p.version !== versions[p.driver]) {
