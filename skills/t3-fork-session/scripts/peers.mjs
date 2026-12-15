@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Links T3 environments so worker tools and session messages reach each other.
+import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -290,7 +291,15 @@ async function mainV2(command, values, positionals, connection) {
     });
     console.log(`Removed the link to ${removed.label}. Revoke this environment's session in that one's Connections settings to end it there too.`);
   } else if (command === "list" || command === "check") {
-    const { links } = await withLocal(connection, (client) => client.rpc("peerLinks.list", {}).promise);
+    const links = await withLocal(connection, async (client) => {
+      const { links } = await client.rpc("peerLinks.list", {}).promise;
+      // "reachable" only says the computer answers. Asking it for a thread it cannot have shows whether it takes the link.
+      if (command === "check") await Promise.all(links.filter((link) => link.status === "reachable").map((link) =>
+        client.rpc("peerLinks.threadHistoryPage", { environmentId: link.environmentId, threadId: randomUUID(), cursor: "1" }).promise.catch((error) => {
+          if (!error.message.includes('"thread_not_found"')) Object.assign(link, { status: "refused", lastError: error.message.match(/"message":"([^"]*)/)?.[1] ?? error.message });
+        })));
+      return links;
+    });
     if (command === "list") { console.log(JSON.stringify(links.map(linkSummary), null, 2)); return; }
     let failed = false;
     for (const link of links) {
