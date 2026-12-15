@@ -289,7 +289,7 @@ def update(args, cfg, state, report):
     report.update(target=target_name, targetCommit=target, series=[{k: p[k] for k in ('branch', 'base', 'head')} for p in parts])
     key = {'target': target, 'series': [p['head'] for p in parts]}
     last = read(state / 'weekly.json') if (state / 'weekly.json').exists() else {}
-    if not args.force and last.get('passed') == key:
+    if not args.force and key in last.get('passed', []):
         log(f'Already passed: {names} on {target_name}. Nothing to do.')
         return False
     for p in parts:
@@ -358,7 +358,10 @@ def update(args, cfg, state, report):
         mode = cfg.get('release', False)
         if mode:
             release(cfg, archives, runtimes, mode == 'dry-run', report)
-        save(state / 'weekly.json', {'passed': key, 'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), **report})
+        passed = [key]
+        if report.get('pushed'):  # the pushed branch is next week's series; it holds exactly what passed
+            passed.append({'target': target, 'series': [report['firstTip'], *[p['head'] for p in parts[1:]]]})
+        save(state / 'weekly.json', {**report, 'passed': passed, 'at': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
         log(f"Passed: {names} on {target_name} as {report['commit'][:12]}")
         return True
     finally:
