@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findMatches } from "../skills/t3-fork-session/scripts/find-session.mjs";
@@ -121,4 +124,14 @@ test("unsupported V2 fails before applying any base metadata", async () => {
   const calls=[];client.rpc=(tag)=>{calls.push(tag);return {promise:Promise.resolve({environment:{capabilities:{}}})};};
   await assert.rejects(client.dispatch({type:"thread.meta.update",commandId:"base",threadId:"t",isBase:true}),/does not support/);
   assert.deepEqual(calls,["server.getConfig"]);
+});
+
+test("never issues a token from the home of another server", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "t3w-home-"));
+  try {
+    mkdirSync(path.join(home, "userdata"));
+    writeFileSync(path.join(home, "userdata", "server-runtime.json"), JSON.stringify({ port: 3773 }));
+    const client = new T3Client({ server: "http://127.0.0.1:1", home, cli: path.join(home, "must-not-run"), timeout: 1 });
+    await assert.rejects(client.connect(), /belongs to the T3 on port 3773/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
