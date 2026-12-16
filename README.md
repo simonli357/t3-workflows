@@ -29,8 +29,8 @@ Find and message sessions with the companion's `t3_session_find` and `t3_session
 ## Release this computer
 
 T3 is upstream's newest stable release plus our patch series. `t3w release weekly` builds and checks
-it (below) and, with `upstream.release: true`, installs it on every computer with
-`t3w release --line v2 --prebuilt-runtime DIR` (on Windows also `--desktop-build DIR`). To install a
+it (below), and `t3w release weekly --install JOB --computer NAME` installs that build on one computer
+with `t3w release --line v2 --prebuilt-runtime DIR` (on Windows also `--desktop-build DIR`). To install a
 checked build by hand, run that command on the computer itself. `--dry-run` prints the steps.
 
 The release stages the build beside the running server, switches, and checks health. The check fails
@@ -109,8 +109,9 @@ task in Windows Task Scheduler. Run `t3w update-clis` for a manual check.
 
 ## Weekly upstream update
 
-`t3w install-schedule` (on one Linux coordinator) installs the `t3-upstream-update` timer:
-Mondays at 10:00 local time, with catch-up after downtime. Each run takes the newest upstream
+An agent does this with the [t3-weekly-update skill](skills/t3-weekly-update/SKILL.md): a T3
+scheduled task on studio starts it on Mondays at 10:00. It runs `t3w release weekly`, fixes what
+stops it, and installs the result. Each run takes the newest upstream
 stable release and our patch series: the branches on `upstream.patchRemote` (a private
 repository) listed in `upstream.series`, applied in that order, each based on an upstream stable
 tag. `patches/v*` means the newest `patches/vX.Y.Z`, which is based on tag vX.Y.Z; a feature
@@ -129,18 +130,15 @@ names the SQL that prepares both copies the way the switch will; without it both
 each computer's V2 database against it. The Windows desktop app is built too. Each large copy first checks the
 free disk space.
 
-When everything passes, the first series, rebased, is pushed as `patches/v<new>`. Only with
-`upstream.release: true` does the run then call `t3w release --line v2 --prebuilt-runtime` on each
-of `upstream.computers` in order; on Windows it runs as an interactive scheduled task.
-`"dry-run"` runs `t3w release --dry-run` there instead. The release stays off until the three
-computers switch to the new setup.
+When everything passes, the first series, rebased, is pushed as `patches/v<new>`. Nothing is
+installed until `--install`. The skill installs without asking only with `upstream.release: true`;
+otherwise it reports the build and waits for a yes.
 
 The first failure stops the run: nothing is pushed or installed. A critical desktop notification
 names the failing step, or each conflicting patch with its files, and
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the details and the conflict
 diffs. A run whose series and release already passed does nothing. `t3w release weekly --force`
-reruns it, and `--onto REF` tries another target without pushing. Logs are in
-`journalctl --user -u t3-upstream-update`.
+reruns it, and `--onto REF` tries another target without pushing.
 
 To work across machines, link their T3 servers once with `t3w peer link SSH_ALIAS --local-url URL --remote-url URL` (plain http only to `*.ts.net` names; otherwise https) and pair their companions with `manage.mjs join`; see the skill's [linked computers](skills/t3-fork-session/references/linked-computers.md). `t3w peer check` retests both directions; `--access` (default full-access) applies on both sides, and companion worker actions need full access.
 

@@ -9,9 +9,9 @@ for the changed areas, which include our patches' tests; builds the Linux and Wi
 with the patched web client the way upstream's release does; starts the Linux runtime in the
 trial sandbox on a copy of this computer's data and the Windows runtime on the Windows computer
 on a copy of its data. A failure stops the run, changes nothing on any computer and notifies.
-When everything passes it pushes the rebased first series as patches/v<new> and, only when
-upstream.release is true, releases with `t3w release` on every computer ("dry-run" runs
-`t3w release --dry-run` there instead).
+When everything passes it pushes the rebased first series as patches/v<new>. Installing is a second
+step: `--install JOB --computer NAME` releases the checked build in that run's job on one computer.
+The t3-weekly-update skill runs both.
 """
 import argparse
 import fcntl
@@ -244,6 +244,23 @@ def windows(computer, archive, ver, report, carry_over):
         raise Stop(f'The Windows runtime did not start on {host} (job {root}):\n' + out[-1500:])
 
 
+def install(cfg, job, names, dry_run):
+    """Release the build a passed run left in its job on the named computers."""
+    if unknown := set(names) - {c['name'] for c in cfg['computers']}:
+        raise Stop(f'Not in upstream.computers: {", ".join(sorted(unknown))}')
+    out = job / 'outputs'
+    linux = next((out / 'linux').iterdir())
+    ver = read(linux / 'package.json')['version']
+    archives = {k: out / f'runtimes/t3-{ver}-{end}' for k, end in
+                (('linux', 'linux-x64.tar.gz'), ('win', 'win32-x64.zip'), ('desktop', 'win32-x64-desktop.zip'))}
+    runtimes = {'linux': linux, 'win': out / f'win/t3-{ver}-win32-x64'}
+    if missing := [str(f) for f in (*archives.values(), *runtimes.values()) if not f.exists()]:
+        raise Stop('The job has no complete checked build; missing ' + ', '.join(missing))
+    release({**cfg, 'computers': [c for c in cfg['computers'] if c['name'] in names]},
+            archives, runtimes, dry_run, {'job': str(job)})
+    log(f'Installed {ver} on {", ".join(names)}' if not dry_run else 'Dry run passed')
+
+
 def release(cfg, archives, runtimes, dry_run, report):
     """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
     extra = ['--dry-run'] if dry_run else []
@@ -386,9 +403,6 @@ def update(args, cfg, state, report):
             pushed = first['branch'][:-len(first['base'])] + target_name
             run(['git', '-C', src, 'push', patch_remote, f"{report['firstTip']}:refs/heads/{pushed}"])
             report['pushed'] = pushed
-        mode = cfg.get('release', False)
-        if mode:
-            release(cfg, archives, runtimes, mode == 'dry-run', report)
         passed = [key]
         if report.get('pushed'):  # the pushed branch is next week's series; it holds exactly what passed
             passed.append({'target': target, 'series': [report['firstTip'], *[p['head'] for p in parts[1:]]]})
@@ -405,8 +419,18 @@ def main():
     p.add_argument('--onto', help='Rebase onto this ref instead of the newest stable release (nothing is pushed)')
     p.add_argument('--job', help='Existing workenv job to work in')
     p.add_argument('--force', action='store_true', help='Run even if this series already passed on this release')
+    p.add_argument('--install', type=Path, metavar='JOB', help='Release the checked build in this job instead of building')
+    p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
+    p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
     cfg = read(CONFIG)['upstream']
+    if args.install:
+        if not args.computer:
+            p.error('--install needs --computer NAME')
+        try:
+            return install(cfg, args.install, args.computer, args.dry_run)
+        except Stop as error:
+            sys.exit(str(error))
     state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
     state.mkdir(parents=True, exist_ok=True)
     report = {'startedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
