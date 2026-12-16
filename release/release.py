@@ -59,8 +59,11 @@ def save(file, value):
     os.replace(tmp, file)
 
 
-def clean_env():
-    return {k: v for k, v in os.environ.items()
+STARTED_WITH = dict(os.environ)  # before the release job's own temporary and cache folders are added
+
+
+def clean_env(source=None):
+    return {k: v for k, v in (source or os.environ).items()
             if not k.startswith(('T3', 'VITE_', 'ELECTRON_'))}
 
 
@@ -749,7 +752,9 @@ class Windows:
     def launch(self):
         # Starts whichever desktop is installed.
         self.closing = False
-        self.child = subprocess.Popen([str(self.executable)], cwd=self.executable.parent, env={**clean_env(), **self.env})
+        # The app outlives the release, so it must not use the release job's folders.
+        self.child = subprocess.Popen([str(self.executable)], cwd=self.executable.parent,
+                                      env={**clean_env(STARTED_WITH), **self.env})
 
     def alive(self):
         return self.child is None or self.child.poll() is None
