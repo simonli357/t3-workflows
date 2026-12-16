@@ -5,8 +5,8 @@ repository prefixes, account aliases and model suffixes. Names are a convention;
 the tools accept any title.
 
 - All lowercase, ending in the model suffix once (`_opus`, `_sol`, ...). Resolve
-  the model before naming (`t3_allocate_account` with `preview: true` shows an
-  automatic choice).
+  the model before naming (`t3_allocate_account` with the same `difficulty`,
+  `stakes` and `hours` previews an automatic choice and reserves nothing).
 - Issue work: `<epic>_<repository-prefix><issue-number>_<keyword>_<model>`, for
   example `a569_c344_camera_sol`. Use the nearest explicitly identified epic and
   omit `<epic>_` when there is none (`c344_camera_sol`); never invent one.

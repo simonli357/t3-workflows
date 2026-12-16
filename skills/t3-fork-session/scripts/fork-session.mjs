@@ -360,11 +360,11 @@ async function main() {
     "runtime-mode": { type: "string" }, "interaction-mode": { type: "string" },
     project: { type: "string" }, server: { type: "string" }, home: { type: "string" }, cli: { type: "string" },
     timeout: { type: "string", default: "180" }, wait: { type: "string", default: "started" },
-    "mcp-plan": { type: "boolean", default: false }, environment: { type: "string" },
+    "mcp-plan": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" },
   } });
   if (values.help) {
-    console.log(`--handoff-plan emits input for t3_orchestrator_handoff, allowing a busy self source and a different destination account. --effort overrides the profile default only when advertised.\nUsage: node fork-session.mjs --provider ${Object.keys(PROVIDERS).join("|")} --model ${Object.keys(MODELS).join("|")} --name TITLE --task-file FILE [--fresh | --source-thread UUID] [--thread-id UUID] [--dry-run | --mcp-plan] [--wait started|completed] [--timeout SECONDS] [--project PATH] [--server URL] [--home PATH] [--cli PATH]\n--fresh creates an empty session without a base; otherwise fork the explicit source or configured base. Use --task TEXT instead of --task-file; --task-file - accepts stdin. Standalone fresh sessions default to approval-required/default; --runtime-mode and --interaction-mode override them. Managed fresh sessions inherit the master's modes. --environment NAME plans a managed worker on a linked machine (with --mcp-plan; --project is that machine's path, project title or ID). See references/conventions.md for names.\n--mcp-plan emits input for t3_worker_spawn: the account and model given here stay exact. A fresh worker whose account, model and effort the server should choose starts with t3_start_allocated_assignment instead.`);
+    console.log(`--handoff-plan emits input for t3_orchestrator_handoff, allowing a busy self source and a different destination account. --effort overrides the profile default only when advertised.\nUsage: node fork-session.mjs --provider ${Object.keys(PROVIDERS).join("|")} --model ${Object.keys(MODELS).join("|")} --name TITLE --task-file FILE [--fresh | --source-thread UUID] [--thread-id UUID] [--dry-run | --mcp-plan] [--wait started|completed] [--timeout SECONDS] [--project PATH] [--server URL] [--home PATH] [--cli PATH]\n--fresh creates an empty session without a base; otherwise fork the explicit source or configured base. Use --task TEXT instead of --task-file; --task-file - accepts stdin. Standalone fresh sessions default to approval-required/default; --runtime-mode and --interaction-mode override them. Managed fresh sessions inherit the master's modes. See references/conventions.md for names.\n--mcp-plan emits input for t3_worker_spawn: the account and model given here stay exact. A fresh worker whose account, model and effort the server should choose starts with t3_start_allocated_assignment instead.`);
     return;
   }
   requireValue(Boolean(values.task) !== Boolean(values["task-file"]), "Provide exactly one of --task or --task-file.");
@@ -374,27 +374,16 @@ async function main() {
   requireValue(!values["interaction-mode"] || (values.fresh && !values["mcp-plan"] && ["default", "plan"].includes(values["interaction-mode"])), "--interaction-mode is for standalone fresh sessions: default or plan.");
   const task = values["task-file"] ? readFileSync(values["task-file"] === "-" ? 0 : values["task-file"], "utf8") : values.task;
   requireValue(!(values["handoff-plan"] && values["mcp-plan"]), "Choose --handoff-plan or --mcp-plan.");
-  requireValue(!values.environment || ((values["mcp-plan"] || values["dry-run"]) && !values["handoff-plan"] && values.project),
-    "--environment plans a managed worker: use it with --mcp-plan (or --dry-run) and that machine's --project.");
   const input = {
     handoffPlan: values["handoff-plan"], selfFork: values["self-fork"], effort: values.effort, provider: values.provider, model: values.model, name: values.name, task,
-    threadId: values["thread-id"] ?? randomUUID(), environment: values.environment,
-    project: values.environment ? values.project : resolveProject(values.project, process.cwd(), settings, { fresh: values.fresh || values["self-fork"] }),
+    threadId: values["thread-id"] ?? randomUUID(),
+    project: resolveProject(values.project, process.cwd(), settings, { fresh: values.fresh || values["self-fork"] }),
     sourceThreadId: values["source-thread"], fresh: values.fresh, mcpPlan: values["mcp-plan"],
     runtimeMode: values["runtime-mode"], interactionMode: values["interaction-mode"],
     dryRun: values["dry-run"] || values["mcp-plan"] || values["handoff-plan"], wait: values.wait };
-  const local = new T3Client({ server: values.server, home: values.home, cli: values.cli, timeout: Number(values.timeout) });
-  let client = local;
-  if (values.environment) {
-    await local.connect();
-    try { input.localPeerEnvironments = (await local.rpc("server.getConfig", {}).promise).environment.capabilities?.peerEnvironments === true; }
-    finally { await local.close(); }
-    const { peerClient } = await import("./peers.mjs");
-    client = peerClient(values.environment, { home: values.home, server: values.server, cli: values.cli, timeout: Number(values.timeout) }).client;
-  }
+  const client = new T3Client({ server: values.server, home: values.home, cli: values.cli, timeout: Number(values.timeout) });
   try {
     await client.connect();
-    if (client.link) input.environment = client.link.environmentId;
     const result = await runFork(client, input, (value) => { if (!values["mcp-plan"] && !values["handoff-plan"]) console.log(JSON.stringify(value)); });
     if (values["mcp-plan"] || values["handoff-plan"]) console.log(JSON.stringify(workerInput(result, input.task)));
     if (!input.dryRun) console.log(JSON.stringify(result));

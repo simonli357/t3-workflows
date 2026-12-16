@@ -7,23 +7,26 @@ profile constraint the user did not change.
 
 Keeps the session and its conversation.
 
-1. `t3w worker-profile --thread-id ID --provider ACCOUNT [--model M] [--effort E]
-   [--environment PEER]` validates without changing anything. Omitted values stay.
-2. Pass its JSON to `t3_worker_control`.
+Call `t3_worker_control` with `threadId` and `modelSelection`
+(`{instanceId, model, options}`, for example
+`{"instanceId": "claude_eva", "model": "claude-sonnet-5-5", "options": [{"id": "effort", "value": "low"}]}`).
+Keep every value the user did not change.
 
-A running turn finishes on the old profile. A turn that already stopped is not
+A running turn finishes on the old profile: the result shows
+`pendingModelSelection` until the turn ends, then the switch applies. A turn that already stopped is not
 retried: resume it with `t3_worker_send`. An assignment queued behind a usage
 limit starts on the new account at once. Another provider receives a summary, not
 the native history. The title keeps its old model suffix.
 
 ## "renew WORKER [on ACCOUNT [model]]"
 
-Replaces the worker with a new session, fresh unless the user says "from base".
+Replaces the worker with a new session, fresh unless the user says to fork it.
 
 1. Wait until the worker has no running turn (the user can Stop it).
 2. Write its full assignment, progress, branch and worktree, evidence and next
    steps to a file, with the 5-minute wait line and only rules the user gave.
-3. Start the replacement as any new worker (`t3w fork --mcp-plan` for "from base").
+3. Start the replacement as any new worker (`t3_worker_spawn` with the old
+   worker as `sourceThreadId` when it should keep the conversation).
    If the name would not change, add 2 to the keyword (`c344_camera_opus` →
    `c344_camera2_opus`).
 4. Settle the old worker.
@@ -41,12 +44,13 @@ T3 starts the successor itself: never create a competing one.
 
 1. Act on reports that need a decision now, or list them in the prompt.
 2. Write the prompt below to a temporary file.
-3. With one ID from `node -p 'crypto.randomUUID()'`, run
-   `t3w spawn --handoff-plan --project P --provider ACCOUNT --model MODEL --name TITLE --thread-id ID --task-file FILE`
-   (`t3w fork --handoff-plan` for base; `--effort` selects another effort). Use
-   `--self-fork` only when the user asks to keep the full history: it copies what
-   renewal is meant to shed. After scheduling a self-fork, end the turn.
-4. Pass the JSON unchanged to `t3_orchestrator_handoff`.
+3. With one ID from `node -p 'crypto.randomUUID()'` as the retry key, call
+   `t3_orchestrator_handoff` with `threadId` (that ID), `title`, `prompt` (the
+   file's text) and `modelSelection`; `projectId` only for another project of
+   this computer. Use `selfFork: true` only when the user asks to keep the full
+   history: it copies what renewal is meant to shed. After a self-fork, end the
+   turn.
+4. The result's `threadId` is the successor.
 5. Give the user the successor's title and ID, stop guards that wake this
    session, and end the turn.
 
@@ -100,7 +104,12 @@ not interrupted and nothing new is sent, so read each worker before following up
 
 ## Assign, transfer or release ownership
 
-Read `t3_session_ownership_read`, then call `t3_session_ownership` with the
-current owner and revision, the target owner (null to release) and a stable
-request ID. No user approval is needed. The worker's computer and the new owner
-must be online. Retry an uncertain response with the same request and ID.
+No user approval is needed. Read first with `t3_session_ownership_read`
+(`threadId`, and `threadEnvironmentId` when the session is on another computer).
+Then call `t3_session_ownership` with a stable `clientRequestId`, the same
+`threadId` and `threadEnvironmentId`, the new `ownerThreadId` (and
+`ownerEnvironmentId` when the master is elsewhere, or `null` to release), and the
+read's owner and revision as `expectedOwnerThreadId`,
+`expectedOwnerEnvironmentId` and `expectedRevision`. A changed owner or revision
+is refused: read again. Running work continues and undelivered reports follow
+the new master. A master that owns workers cannot become a worker.

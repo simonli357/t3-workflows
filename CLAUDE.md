@@ -1,5 +1,5 @@
 @AGENTS.md
 
-This repository maintains the custom T3 Code build whose source is the fork at `~/t3code-custom`; read its AGENTS.md before changing or releasing the fork.
+This repository maintains our T3 Code installs: upstream's stable releases plus the patch series on `upstream.patchRemote`, rebased, built and released by `t3w release weekly`. The old fork at `~/t3code-custom` is kept only to go back to.
 
 Never leave this repository or `~/t3code-custom` out of sync: before finishing, either discard or commit and push every local change and branch, and bring each host's checkout to the pushed commit without overwriting active work.

@@ -33,7 +33,7 @@ function link(target, source, directory = true) {
 for (const target of targets) {
   const dest = path.join(target,"t3-fork-session");
   link(dest,path.join(root,"skills","t3-fork-session"));
-  for(const name of ["SKILL.md","scripts/config.mjs","scripts/fork-session.mjs","scripts/refresh-bases.mjs"])
+  for(const name of ["SKILL.md","scripts/config.mjs","scripts/fork-session.mjs","scripts/report-stats.mjs"])
     if(!readFileSync(path.join(dest,name),"utf8").trim()) throw new Error(`Empty installed file: ${dest}/${name}`);
   console.log(`${check ? "Verified" : "Installed"} ${dest}`);
   const report = path.join(target,"report-progress");

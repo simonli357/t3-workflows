@@ -8,14 +8,13 @@ import { readReports, summarize } from "../skills/t3-fork-session/scripts/report
 
 test("report stats rank masters and their busiest workers, counting digests separately", () => {
   const rows = [
-    { id: "report:a:1", worker_id: "a", target_id: "m", kind: "done" },
-    { id: "report:a:2", worker_id: "a", target_id: "m", kind: "done" },
-    { id: "report:b:1", worker_id: "b", target_id: "m", kind: "blocked" },
-    { id: "report:b:2", worker_id: "b", target_id: "m", kind: "review" },
-    { id: "report:b:3", worker_id: "b", target_id: "m", kind: "note" },
-    { id: "notice:x:terminal", worker_id: "b", target_id: "m", kind: "notice" },
-    { id: "digest:m:report:a:1", worker_id: "a", target_id: "m", kind: "done" },
-    { id: "report:c:1", worker_id: "c", target_id: "n", kind: "done" },
+    { id: "report:a:1", worker_id: "a", target_id: "m", kind: "done", run_id: "r1" },
+    { id: "report:a:2", worker_id: "a", target_id: "m", kind: "done", run_id: "r1" },
+    { id: "report:b:1", worker_id: "b", target_id: "m", kind: "blocked", run_id: "r2" },
+    { id: "report:b:2", worker_id: "b", target_id: "m", kind: "review", run_id: "r3" },
+    { id: "report:b:3", worker_id: "b", target_id: "m", kind: "note", run_id: "r4" },
+    { id: "notice:x:terminal", worker_id: "b", target_id: "m", kind: "notice", run_id: null },
+    { id: "report:c:1", worker_id: "c", target_id: "n", kind: "done", run_id: "r5" },
   ];
   const [first, second] = summarize(rows, new Map([["m", "sim master"], ["a", "worker_a"]]), 2);
   assert.deepEqual(
@@ -26,24 +25,31 @@ test("report stats rank masters and their busiest workers, counting digests sepa
   assert.equal(second.master, "n");
 });
 
-test("report stats read the database of the server's protocol when both files exist", async () => {
+test("report stats read the companion's reports and name masters from T3", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "t3w-reports-"));
+  const companionHome = path.join(home, "companion");
   mkdirSync(path.join(home, "userdata"));
-  const seed = (file, titleTable, master, prompts) => {
-    const db = new DatabaseSync(path.join(home, "userdata", file));
-    db.exec(`CREATE TABLE custom_worker_jobs (id TEXT, worker_id TEXT, target_id TEXT, kind TEXT, prompt TEXT, created_at TEXT);
-      CREATE TABLE ${titleTable} (thread_id TEXT, title TEXT);`);
-    db.prepare(`INSERT INTO ${titleTable} VALUES ('m', ?)`).run(master);
-    for (const [index, [kind, prompt]] of prompts.entries())
-      db.prepare("INSERT INTO custom_worker_jobs VALUES (?, 'w', 'm', ?, ?, ?)").run(`report:w:${index}`, kind, prompt, new Date().toISOString());
-    db.close();
-  };
+  mkdirSync(companionHome);
   try {
-    seed("state.sqlite", "projection_threads", "v1 master", [["done", "[h]\nWorker: w\nOutcome: done\nFinished."], ["done", "[h]\nWorker: w\nOutcome: done, needs review\nPlease merge."], ["blocked", "[h]\nWorker: w\nOutcome: blocked, needs the user\nKey."]]);
-    seed("statev2.sqlite", "orchestration_v2_projection_threads", "v2 master", [["done", "[h]\nWorker: w\nOutcome: done\nStale."]]);
-    const [v1] = await readReports({ home, protocol: 1, hours: 1 });
-    assert.deepEqual({ master: v1.master, done: v1.done, review: v1.review, blocked: v1.blocked }, { master: "v1 master", done: 1, review: 1, blocked: 1 });
-    const [v2] = await readReports({ home, protocol: 2, hours: 1 });
-    assert.deepEqual({ master: v2.master, reports: v2.reports }, { master: "v2 master", reports: 1 });
+    const db = new DatabaseSync(path.join(companionHome, "companion.sqlite"));
+    db.exec(`CREATE TABLE workers_threads (thread_id TEXT, owner TEXT, plan TEXT);
+      CREATE TABLE workers_jobs (id TEXT, worker TEXT, kind TEXT, prompt TEXT, run_id TEXT, created_at TEXT);`);
+    db.prepare("INSERT INTO workers_threads VALUES ('w', 'm', ?)").run(JSON.stringify({ title: "probe_worker" }));
+    const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    for (const [index, [kind, prompt, at]] of [
+      ["done", "[h]\nWorker: w\nOutcome: done\nFinished.", new Date().toISOString()],
+      ["done", "[h]\nWorker: w\nOutcome: done, needs review\nPlease merge.", new Date().toISOString()],
+      ["blocked", "[h]\nWorker: w\nOutcome: blocked, needs the user\nKey.", new Date().toISOString()],
+      ["work", "the assignment", new Date().toISOString()],
+      ["done", "[h]\nWorker: w\nOutcome: done\nOld.", old],
+    ].entries()) db.prepare("INSERT INTO workers_jobs VALUES (?, 'w', ?, ?, NULL, ?)").run(`report:w:${index}`, kind, prompt, at);
+    db.close();
+    const t3 = new DatabaseSync(path.join(home, "userdata", "statev2.sqlite"));
+    t3.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT); INSERT INTO orchestration_v2_projection_threads VALUES ('m', 'probe_master');");
+    t3.close();
+    const [master] = await readReports({ companionHome, home, hours: 1 });
+    assert.deepEqual({ master: master.master, done: master.done, review: master.review, blocked: master.blocked, reports: master.reports },
+      { master: "probe_master", done: 1, review: 1, blocked: 1, reports: 3 });
+    assert.deepEqual(master.busiestWorkers, [{ worker: "probe_worker", reports: 3 }]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

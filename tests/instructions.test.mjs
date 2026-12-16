@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -182,6 +182,7 @@ test("syncManagedInstructions migrates fork settings, updates all five providers
     const content = readFileSync(path.join(home, rel), "utf8");
     assert.ok(content.includes("Shared rule v1."), `${rel} missing shared rule`);
     assert.ok(content.includes("Host rule v1."), `${rel} missing host rule`);
+    assert.ok(content.includes(`T3 host runtime facts (separate from global instructions): {"host":"${hostname()}"}`), `${rel} missing host facts`);
   }
   assert.ok(readFileSync(path.join(home, ".claude", "CLAUDE.md"), "utf8").startsWith(localClaudeHeader));
   assert.ok(readFileSync(path.join(home, ".codex", "AGENTS.md"), "utf8").startsWith(localCodexHeader));

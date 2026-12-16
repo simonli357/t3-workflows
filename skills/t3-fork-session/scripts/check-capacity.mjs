@@ -110,15 +110,6 @@ export async function checkCapacity(client, { refresh = true, loadOnly = false }
   const [shell, config] = await Promise.all([client.http("/api/orchestration/shell"), client.rpc("server.getConfig", {}).promise]);
   const report = capacityReport(shell, config, { refreshErrors });
   if (loadOnly) return loadOnlyReport(report);
-  try {
-    const measurements = await client.http("/api/orchestration/usage-measurements");
-    if (!Array.isArray(measurements?.monitoredInstanceIds)) throw new Error("Server did not return usage measurements.");
-    report.measurements = measurements;
-    report.measurementError = null;
-  } catch (error) {
-    report.measurements = null;
-    report.measurementError = String(error?.message ?? error);
-  }
   for (const account of report.accounts) {
     for (const session of account.limitedSessions) Object.assign(session, { usageLimit: usageLimit(await client.thread(session.threadId)) });
     const resets = account.limitedSessions.map((s) => s.usageLimit).filter((l) => l?.active).map((l) => l.resetsAt).sort();

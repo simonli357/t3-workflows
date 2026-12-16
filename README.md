@@ -8,48 +8,37 @@ Clone this private repository into `~/t3-workflows`, create `~/.config/t3-workfl
 t3w doctor
 t3w profile --project widget
 t3w capacity
-t3w find 'c344_camera_sol'
-t3w find 'c344_camera_sol' --messages 1
-t3w refresh-bases --project widget --apply
+t3w reports --hours 24
 t3w update [--all]
 ```
 
 `shared-settings.json` holds settings every install shares, including `sharedInstructions`. Per-computer global instructions live in `~/.config/t3-workflows/global-instructions.md` (override with `globalInstructionsFile` in `config.json`). `t3w update` (and `node bin/install.mjs`) combines both texts into a marked block (`<!-- BEGIN T3 MANAGED INSTRUCTIONS -->` ... `<!-- END T3 MANAGED INSTRUCTIONS -->`) in each account's own instruction file (Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Antigravity `~/.gemini/GEMINI.md`, Pi `~/.pi/agent/AGENTS.md`, DeepSeek Harness `~/.dsh/AGENTS.md`), leaving all other content in those files untouched so new sessions pick up changes live without restarting T3. It also links (POSIX) or manifest-copies (Windows) `~/.gemini/GEMINI.md` into existing Antigravity profiles under `~/.t3/userdata/providers/antigravity`, migrates any enabled fork-era `globalInstructions` from T3 `settings.json` into `global-instructions.md`, and clears fork `sharedInstructions`/`globalInstructions` from `settings.json` so fork sessions do not receive them twice. Any other keys in `shared-settings.json` are still set in T3 `settings.json`, missing `providerInstances` from `skills/t3-fork-session/references/accounts.json` are registered, and every account's `skillHome` is linked alongside `skillHomes` and `~/.agents/skills`; existing `providerInstances` and all other settings stay untouched. To add an account across all computers, add its entry to `skills/t3-fork-session/references/accounts.json`, commit and push, then run `t3w update --all` (which updates this computer and every linked T3 peer over SSH). Change shared instructions in `shared-settings.json` and per-computer instructions in `~/.config/t3-workflows/global-instructions.md`, not in T3 Settings.
 
-`spawn` creates a fresh session without a base; `fork` inherits context from a configured base or `--source-thread UUID`. Both accept the session helper's options (`spawn` adds `--fresh`). Inside T3, use `--mcp-plan` and pass the result to `t3_worker_spawn` for managed ownership, reports and follow-ups. Managed fresh creation requires a server advertising `workerFreshSessions`; the planner checks this before returning input. Global installation does not replace the server's custom worker tools. They run on the custom stable build; preserve their behavior when integrating selected upstream changes.
+`spawn` creates a standalone fresh session and `fork --source-thread UUID` forks one, with account aliases and model names from `references/accounts.json`. Inside T3, masters start and fork workers with the companion's `t3_start_allocated_assignment` and `t3_worker_spawn` instead.
 
 ```sh
-t3w spawn --project /path/to/repo --provider SL --model sol --name review_worker_sol --thread-id DESTINATION_UUID --task-file /path/to/task.txt --mcp-plan
+t3w spawn --project /path/to/repo --provider SL --model sol --name review_worker_sol --task-file /path/to/task.txt --wait completed
 ```
 
-Project resolution uses `--project` (profile name or path), then `T3_WORKFLOWS_PROJECT`, then the current primary Git checkout. Forks map that checkout to the configured base project; fresh sessions use the repository itself. It never infers a project from the installed skill location. Unknown projects use their own checkout. WidgetAutonomy and WidgetControl intentionally share fork bases in WidgetControl. Profile names, paths, base prompts/names, account overrides and enabled accounts are configuration. Default account/model profiles live in the skill's `references/accounts.json`; project naming policy lives in the selected profile. There is no scripted account ranking.
+Project resolution uses `--project` (profile name or path), then `T3_WORKFLOWS_PROJECT`, then the current primary Git checkout. It never infers a project from the installed skill location. Unknown projects use their own checkout. Profile names, paths, base prompts/names, account overrides and enabled accounts are configuration. Default account/model profiles live in the skill's `references/accounts.json`; project naming policy lives in the selected profile. There is no scripted account ranking.
 
 `T3_WORKFLOWS_CONFIG` overrides the config path. `skillHomes` lists account configuration roots. `enabledAccounts` can limit the aliases used on a machine; other accounts are not assumed installed. The connection settings accept explicit server/home/CLI overrides as before.
 
-`find` returns the latest 3 individual user prompts/final replies by default. Choose
-`--messages 1`, `--messages 3` or `--messages 5`; the server and helper enforce a
-hard cap of **15**. Intermediate assistant updates require `--include-intermediate`.
-`--chars` caps the full JSON response (default 16,000, maximum 64,000), including
-metadata. Older pages and long-message continuations are explicit. This read path
-requires a server advertising `boundedSessionHistory`.
+Find and message sessions with the companion's `t3_session_find` and `t3_session_send`; move one with `t3_session_move`.
 
 ## Release this computer
 
-Run `t3w release` (default `--ref origin/main`) on the computer being updated.
-It builds the pushed fork commit in a Workenv job with Node 26.8.2, rehearses
-pending migrations on a temporary `VACUUM INTO` copy, then activates and checks
-the server. Existing native sidecars are retained; changed dependency versions
-require native packaging first. `--dry-run` prints the steps without changing
-the installation. `--help` lists path overrides and the migration/health limits
-(defaults: 60 seconds, 120 seconds, 2-second probe timeout).
+T3 is upstream's newest stable release plus our patch series. `t3w release weekly` builds and checks
+it (below) and, with `upstream.release: true`, installs it on every computer with
+`t3w release --line v2 --prebuilt-runtime DIR` (on Windows also `--desktop-build DIR`). To install a
+checked build by hand, run that command on the computer itself. `--dry-run` prints the steps.
 
-The health check fails only for a named cause: `unresponsive` (no successful
-probe for `--unresponsive-seconds`, default 60, or not ready within
-`--ready-seconds`), `wrong version`, `wrong migration ledger` or `exited`.
+The release stages the build beside the running server, switches, and checks health. The check fails
+only for a named cause: `unresponsive` (no successful probe for `--unresponsive-seconds`, default 60,
+or not ready within `--ready-seconds`), `wrong version`, `wrong migration ledger` or `exited`.
 Single slow probes and logged event-loop stalls are counted in the result.
 
-Linux activation runs outside the agents slice. On Windows, run
-`node "$HOME\t3-workflows\bin\t3w.mjs" release` in desktop PowerShell or an
+Linux activation runs outside the agents slice. On Windows, run it in desktop PowerShell or an
 Interactive scheduled task; the desktop gets `--close-seconds` (default 600) to
 close by itself and is never forced. A release never leaves the server down:
 an abort before the switch starts the old version again, a failed health check
@@ -58,11 +47,30 @@ otherwise the new version stays up and the command exits non-zero with
 "running but failed the health check". Only a server that cannot start is left
 stopped, and the message gives the start command.
 
-Unfinished existing deployment claims block the command. A release that did not
-finish leaves its job path in `runtime/t3w-deploy/release-in-progress.json`.
-Run `t3w release` again: when the installed version and ledger already match the
-commit, it checks health and clears the marker without rebuilding; any other
-leftover marker is refused for inspection.
+A release that did not finish leaves its job path in `runtime/t3w-deploy/release-in-progress.json`.
+Run the same command again: when the installed version and ledger already match the
+build, it checks health and clears the marker; any other leftover marker is refused for inspection.
+
+## Move a computer from the fork to upstream, and back
+
+`t3w release switchover --job JOB --runtime DIR --kit DIR` (on Windows also `--desktop-build DIR`)
+replaces the fork (T3 V1) with a build from the weekly upstream update. It checks the disk, stages
+the build beside the running server, stops the server, keeps copies of the small files upstream
+rewrites (settings, secrets, keybindings), moves a leftover `statev2.sqlite` aside, prepares the V2
+copy with the kit's `prepare-v2.sql`, starts the new build and waits for the history import. The kit
+is a private folder; its `kit.py` adds what only this installation needs. The fork's `state.sqlite`
+and runtime stay where they are and are never written. If any step fails, the fork starts again.
+
+`t3w release switchover --job JOB --rollback` goes back with one command. What was written since
+the switch stays in `statev2.before-rollback-*.sqlite`.
+
+On Windows the signed-in desktop session must run it. The whole desktop folder is swapped under the
+installed path, so shortcuts keep working. The new server runs once without the app, because the
+app gives up on a server that is still importing.
+
+Rehearse first: `--rehearsal --prepare` copies this computer's home into the job and starts the fork
+on the copy with its own service or app and port; `--rehearsal` with the normal arguments then
+switches that copy. The live home is only read, through `VACUUM INTO`.
 
 ## Move a computer from the fork to upstream, and back
 
@@ -134,11 +142,9 @@ diffs. A run whose series and release already passed does nothing. `t3w release 
 reruns it, and `--onto REF` tries another target without pushing. Logs are in
 `journalctl --user -u t3-upstream-update`.
 
-`customizations.json` remains the fork's feature ledger for the parity check.
+To work across machines, link their T3 servers once with `t3w peer link SSH_ALIAS --local-url URL --remote-url URL` (plain http only to `*.ts.net` names; otherwise https) and pair their companions with `manage.mjs join`; see the skill's [linked computers](skills/t3-fork-session/references/linked-computers.md). `t3w peer check` retests both directions; `--access` (default full-access) applies on both sides, and companion worker actions need full access.
 
-To work across machines, link their T3 servers once with `t3w peer link SSH_ALIAS --local-url URL --remote-url URL` (tailnet-only HTTPS addresses, for example Tailscale Serve). Masters can then spawn and manage workers and message sessions on the other machine; see the skill's linked-environments section. `t3w peer check` retests both directions. The scripts read the server's orchestration protocol from `/.well-known/t3/environment`: on T3 V2 the servers hold the links themselves (`t3w peer link ... [--access read-only|approval-required|auto-accept-edits|auto|full-access]`, default full-access, applied on both sides; peer requests such as placement advice, remote workers and moves need a full-access link; `peer list` shows each link's status and expiry), and `--environment NAME` workers and moves are planned through the local server, which resolves the other computer's checkout of a project from its repository. A V1 server keeps the bearer tokens in `peer-environments.bin`; a V1 and a V2 server cannot be linked to each other.
-
-For worker profile changes, use `t3w worker-profile --thread-id UUID --provider AD --model sol` to generate validated `t3_worker_control` input. For orchestration succession and user-requested reclaim of selected handed-off workers, see the global skill’s [handoff workflow](skills/t3-fork-session/references/orchestrator-handoff.md).
+For worker profile changes, `t3w worker-profile --thread-id UUID --provider AD --model sol` prints validated `t3_worker_control` input. For orchestration succession and user-requested reclaim of selected handed-off workers, see the global skill’s [handoff workflow](skills/t3-fork-session/references/orchestrator-handoff.md).
 
 Peer messages are sent on the first call, from the authenticated sender; the
 recipient is checked again at delivery. Normal worker assignments and

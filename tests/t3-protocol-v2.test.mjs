@@ -3,11 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findMatches } from "../skills/t3-fork-session/scripts/find-session.mjs";
 import { sessionActivity } from "../skills/t3-fork-session/scripts/capacity-load.mjs";
 import { T3Client, usageLimit } from "../skills/t3-fork-session/scripts/fork-session.mjs";
 import { forkCommand, normalizeShell, normalizeThread, protocolOf, translateCommand } from "../skills/t3-fork-session/scripts/protocol.mjs";
-import { ACCESS_LEVELS, LinkedClient, accessScopes, linkMatches } from "../skills/t3-fork-session/scripts/peers.mjs";
+import { ACCESS_LEVELS, accessScopes, linkMatches } from "../skills/t3-fork-session/scripts/peers.mjs";
 
 const selection = { instanceId: "codex", model: "gpt", options: [{ id: "reasoningEffort", value: "high" }] };
 const shellThread = (extra) => ({ id: "t1", projectId: "p1", title: "Camera", modelSelection: selection, providerInstanceId: "codex", runtimeMode: "full-access",
@@ -38,7 +37,6 @@ test("a V2 shell reads as the V1 shell the scripts expect", () => {
   assert.equal(usageLimit(limited, new Date("2026-10-01T12:00:00Z")).active, true);
   assert.equal(unsettled.settledAt, null);
   assert.equal(sessionActivity(unsettled), "backgroundOnly");
-  assert.deepEqual(findMatches({ ...shell, threads: [limited] }, { name: "camera" }).threads.map((t) => t.id), ["t4"]);
 });
 
 test("a V2 thread detail carries its messages and the run an assignment started", () => {
@@ -91,21 +89,6 @@ test("a pairing code carries only the scopes its access level needs", () => {
   assert.equal(linkMatches({ environmentId: "e1", label: "Minibox" }, "e1"), true);
   assert.equal(linkMatches({ environmentId: "e1", label: "Minibox" }, "other"), false);
 });
-
-test("a linked environment returns its real project paths and session metadata", async () => {
-  const client = new LinkedClient("rack2", { timeout: 1 });
-  client.link = { environmentId: "e2", label: "rack2" };
-  client.protocol = 2;
-  const projects = [{ id: "remote-cam", title: "cam-checkout", workspaceRoot: "D:/remote/cam" }];
-  client.query = async (operation, input) => operation === "projects" ? { projects, nextCursor: null }
-    : { threads: input.threadId === "x" ? [] : [shellThread({ projectId: "remote-cam" })], nextCursor: null };
-  const shell = await client.http("/api/orchestration/shell");
-  assert.deepEqual(shell.projects, projects);
-  assert.equal(shell.threads[0].session.status, "ready");
-  await assert.rejects(client.thread("x"), /not found in alien/);
-  await assert.rejects(client.rpc("orchestration.dispatchCommand", {}).promise, /Unsupported linked/);
-});
-
 
 test("V2 preserves base metadata, removal and explicit refresh context", () => {
   const organization = {role: "worker", owner: {threadId:"owner",environmentId:"remote"}};
