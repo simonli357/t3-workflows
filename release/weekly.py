@@ -268,7 +268,8 @@ def release(cfg, archives, runtimes, dry_run, report):
             script = Path(report['job']) / 'outputs/release.cmd'
             script.write_text('@echo off\r\ncd /d "%~dp0"\r\n'
                               'mkdir desktop & tar -xf runtime.zip & tar -xf desktop.zip -C desktop\r\n'
-                              f'copy /y package.json {runtimes["win"].name}\\ >nul\r\n'
+                              # `copy` would read the + in our version as joining files.
+                              f'move /y package.json "{runtimes["win"].name}\\package.json" >nul\r\n'
                               f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
                               f' "%~dp0{runtimes["win"].name}" --desktop-build "%~dp0desktop" {" ".join(extra)}'
                               ' > release.log 2>&1\r\n'
