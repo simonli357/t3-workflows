@@ -22,7 +22,10 @@ and the companion service is its `companion` branch.
    hour or more and changes nothing on any computer. "Already passed" means nothing
    is new: compare the version each computer serves with the commit in
    `weekly.json`, and if they match, report "T3 is up to date" and stop.
-3. If sliara is short of memory or busy, run it on myacer instead, with
+3. For a small change of our own between weekly updates (screens, texts), test what
+   changed and run `t3w release weekly --quick`: it only builds, in about 5 minutes.
+   The full run is for a new upstream release or a change to the server's data.
+4. If sliara is short of memory or busy, run it on myacer instead, with
    `T3_WORKFLOWS_CONFIG` pointing at a copy of sliara's `config.json` in your job
    there and `VITEST_MAX_WORKERS=3 NODE_OPTIONS=--max-old-space-size=6144`. Copy the
    job's `outputs/{runtimes,linux,win}` back to sliara before installing.
