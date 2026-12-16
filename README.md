@@ -138,7 +138,9 @@ The first failure stops the run: nothing is pushed or installed. A critical desk
 names the failing step, or each conflicting patch with its files, and
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the details and the conflict
 diffs. A run whose series and release already passed does nothing. `t3w release weekly --force`
-reruns it, and `--onto REF` tries another target without pushing.
+reruns it, and `--onto REF` tries another target without pushing. `--quick` only builds, in about
+5 minutes: for a small change of ours that was already tested and adds no migration, on the
+release that last passed in full. The next weekly run still checks it in full.
 
 To work across machines, link their T3 servers once with `t3w peer link SSH_ALIAS --local-url URL --remote-url URL` (plain http only to `*.ts.net` names; otherwise https) and pair their companions with `manage.mjs join`; see the skill's [linked computers](skills/t3-fork-session/references/linked-computers.md). `t3w peer check` retests both directions; `--access` (default full-access) applies on both sides, and companion worker actions need full access.
 

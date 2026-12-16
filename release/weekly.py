@@ -328,6 +328,8 @@ def update(args, cfg, state, report):
     report.update(target=target_name, targetCommit=target, series=[{k: p[k] for k in ('branch', 'base', 'head')} for p in parts])
     key = {'target': target, 'series': [p['head'] for p in parts]}
     last = read(state / 'weekly.json') if (state / 'weekly.json').exists() else {}
+    if args.quick and last.get('target') != target_name:
+        raise Stop(f'--quick is for our own changes on {last.get("target")}, which passed in full; {target_name} needs a full run')
     if not args.force and key in last.get('passed', []):
         log(f'Already passed: {names} on {target_name}. Nothing to do.')
         return False
@@ -380,24 +382,31 @@ def update(args, cfg, state, report):
             git('fetch', '--quiet', patch_remote, f'refs/heads/{branch}')
             carry_over = job / 'outputs/carry-over.sql'
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
-        # The web tests run in a browser; upstream's CI installs it the same way.
-        run(['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=src, env=env)
-        check = ['vp', 'run', 'check:changed', target, '--compact']
-        try:
-            run(check, cwd=src, env=env, timeout=3600)
-        except Exception as error:  # on a busy computer browser tests can fail to load; a real fault fails twice
-            log(f'Checking once more: {str(error)[:200]}')
-            run(check, cwd=src, env=env, timeout=3600)
+        if not args.quick:
+            # The web tests run in a browser; upstream's CI installs it the same way.
+            run(['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=src, env=env)
+            check = ['vp', 'run', 'check:changed', target, '--compact']
+            try:
+                run(check, cwd=src, env=env, timeout=3600)
+            except Exception as error:  # on a busy computer browser tests can fail to load; a real fault fails twice
+                log(f'Checking once more: {str(error)[:200]}')
+                run(check, cwd=src, env=env, timeout=3600)
         archives = build(src, job, env, ver, release_tag)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
-        manifest['migrations'] = trial(job, runtimes['linux'], report, carry_over)
+        # A quick build must leave the database as it is; `t3w release` goes back when the ledger differs.
+        manifest['migrations'] = (ledger(Path.home() / '.t3/userdata/statev2.sqlite') if args.quick
+                                  else trial(job, runtimes['linux'], report, carry_over))
         save(runtimes['linux'] / 'package.json', manifest)
-        windows(cfg['windows'], archives['win'], ver, report, carry_over)
+        if not args.quick:
+            windows(cfg['windows'], archives['win'], ver, report, carry_over)
         runtimes['win'] = job / 'outputs/win' / archives['win'].stem
         (runtimes['win']).mkdir(parents=True)
         save(runtimes['win'] / 'package.json', manifest)
+        if args.quick:  # not recorded as passed: the next weekly run checks it in full
+            log(f"Built without the full checks: {names} on {target_name} as {report['commit'][:12]}")
+            return True
         first = parts[0]
         if not args.onto and first['versioned'] and first['base'] != target_name:
             pushed = first['branch'][:-len(first['base'])] + target_name
@@ -419,6 +428,8 @@ def main():
     p.add_argument('--onto', help='Rebase onto this ref instead of the newest stable release (nothing is pushed)')
     p.add_argument('--job', help='Existing workenv job to work in')
     p.add_argument('--force', action='store_true', help='Run even if this series already passed on this release')
+    p.add_argument('--quick', action='store_true',
+                   help='Only build: for our own small, already tested change on the release that last passed in full')
     p.add_argument('--install', type=Path, metavar='JOB', help='Release the checked build in this job instead of building')
     p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
