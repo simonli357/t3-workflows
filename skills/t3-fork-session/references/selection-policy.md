@@ -58,9 +58,10 @@ account and model.
 
 `t3_allocation_policy` with no fields reads it. `account` is the alias or
 instance ID and covers that login on every computer. It sets the preference
-order and its margin, hard caps, daily goals, Fable goals, `fableWorkers`, the
-accounts workers may not use (`workersOffAccounts`, the whole list), the
-ladder, the fallback, table entries (`showTable` returns one) and how long a
+order and its margin, hard caps, daily goals, Fable goals, `fableWorkers`,
+`paidCredits` (false: no worker runs on an account's paid credits unless that
+account is named), the accounts workers may not use (`workersOffAccounts`, the
+whole list), the ladder, the fallback, table entries (`showTable` returns one) and how long a
 limited worker waits before changing model. Change it only when the user asks.
 
 Fable mode is per Claude account: `fableAccounts` is the whole list of accounts
