@@ -36,10 +36,12 @@ for (const target of targets) {
   for(const name of ["SKILL.md","scripts/config.mjs","scripts/fork-session.mjs","scripts/report-stats.mjs"])
     if(!readFileSync(path.join(dest,name),"utf8").trim()) throw new Error(`Empty installed file: ${dest}/${name}`);
   console.log(`${check ? "Verified" : "Installed"} ${dest}`);
-  const report = path.join(target,"report-progress");
-  link(report,path.join(root,"skills","report-progress"));
-  if(!readFileSync(path.join(report,"SKILL.md"),"utf8").trim()) throw new Error(`Empty installed file: ${report}/SKILL.md`);
-  console.log(`${check ? "Verified" : "Installed"} ${report}`);
+  for(const name of ["report-progress","t3-weekly-update"]) {
+    const skill = path.join(target,name);
+    link(skill,path.join(root,"skills",name));
+    if(!readFileSync(path.join(skill,"SKILL.md"),"utf8").trim()) throw new Error(`Empty installed file: ${skill}/SKILL.md`);
+    console.log(`${check ? "Verified" : "Installed"} ${skill}`);
+  }
 }
 const bin = path.join(home,".local","bin");
 if (process.platform === "win32") {
