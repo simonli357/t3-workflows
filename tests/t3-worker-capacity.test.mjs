@@ -109,23 +109,16 @@ test("capacity checks Antigravity model effort support with reasoningEffort over
   assert.equal(ag.profiles.find((p) => p.model === "carbon").advertised, false);
 });
 
-test("capacity exposes server measurements without ranking and handles older servers", async () => {
-  for (const supported of [true, false]) {
-    const measurements = { monitoredInstanceIds: ["codex", "claudeAgent"], profiles: [], turns: [], accounts: [] };
-    const client = {
-      rpc() { return { promise: Promise.resolve({ providers: [] }) }; },
-      async http(route) {
-        if (route === "/api/orchestration/shell") return { threads: [] };
-        assert.equal(route, "/api/orchestration/usage-measurements");
-        if (!supported) throw new Error("404 not found");
-        return measurements;
-      },
-    };
-    const report = await checkCapacity(client, { refresh: false });
-    assert.deepEqual(report.measurements, supported ? measurements : null);
-    assert.equal(report.measurementError, supported ? null : "404 not found");
-    assert.equal(report.selected, undefined);
-  }
+test("capacity reads only stock routes and ranks nothing; measurements come from t3_usage_measurements", async () => {
+  const routes = [];
+  const client = {
+    rpc() { return { promise: Promise.resolve({ providers: [] }) }; },
+    async http(route) { routes.push(route); return { threads: [] }; },
+  };
+  const report = await checkCapacity(client, { refresh: false });
+  assert.deepEqual(routes, ["/api/orchestration/shell"]);
+  assert.equal(report.measurements, undefined);
+  assert.equal(report.selected, undefined);
 });
 
 test("load groups selected models and efforts without turning missing effort into a default", () => {

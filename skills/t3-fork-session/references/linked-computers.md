@@ -1,31 +1,45 @@
 # Linked computers
 
-`t3w peer list` shows the linked computers, for example `sliara` and `myalien`.
+`t3_environment_links` (or `t3w peer list`) shows the linked computers, for
+example `sliara` and `myalien`.
 
-- **Find:** `t3w find NAME --environment LABEL`. A missing local match does not
-  prove the session is absent elsewhere.
-- **Message:** add `environment: "LABEL"` to `t3_session_send`. `queued` means the
-  computer is offline and delivery is retried; `dispatched` means it accepted the
-  message. A message from another computer names it ("in environment myalien");
-  reply with that `environment`.
+- **Find:** `t3_session_find` searches this computer and every linked computer
+  in one call (current, settled and archived sessions across every project);
+  omit `computer` unless disambiguating duplicates. Any unreachable computer is
+  listed in `unreachable`.
+- **Message:** `t3_session_send` takes `to` (exact session name or `threadId`)
+  and `message` and delivers across linked computers without naming the
+  computer; omit `computer` unless disambiguating duplicates. `delivery` reports
+  whether it `started`, `steered`, `queued`, or `restarted` the recipient, and
+  the delivered message names the sender session and computer so the recipient
+  can reply directly with `t3_session_send`.
 - **Fresh worker:** the normal start with the target's `environmentId` and its own
   `projectId`. Keep both unchanged on retries.
-- **Fork:** `t3w fork --environment LABEL --project TARGET_PROJECT --mcp-plan`,
-  then `t3_worker_spawn`. The base or source must be on that computer and account.
+- **Fork:** `t3_worker_spawn` with `environment: "LABEL"` and a source session on
+  that computer.
 - **Manage:** the worker tools work as for local workers. `state: "unreachable"`
-  means the computer is offline. Settle with
-  `settle-worker.mjs --environment LABEL --thread-id UUID`.
-- **Not supported:** a handoff successor on another computer, and refreshing
-  another computer's bases (run it there).
+  means the computer is offline; its reports wait and arrive when it is back.
+  Settle with `t3_thread_organize`, `action: "settle"` and its `environmentId`.
+- **Not supported:** a handoff successor on another computer.
 
 ## Link two computers
 
+Two links per pair: T3's own, which carries thread actions, and the companions',
+which carry worker records, reports and placement. Workers need both, with full
+access.
+
 ```bash
-t3w peer link <ssh-alias> --local-url <this server's tailnet URL> --remote-url <that server's tailnet URL>
+t3w peer link <ssh-alias> --local-url http://<this computer>.<tailnet>.ts.net:3773 --remote-url http://<that computer>.<tailnet>.ts.net:3773
 t3w peer check            # retest the links
-t3w peer remove <label>
+t3w peer remove <label>   # stock: t3 environment unlink <environment-id>
+node ~/.t3-companion/bin/manage.mjs join <ssh-alias>
 ```
 
-A peer token grants full control of the other T3 server: keep both addresses
-tailnet-only, and after removing a peer revoke its token on that computer
-(`t3 auth session revoke`).
+Plain http is accepted only for a `*.ts.net` name or a loopback address; a
+`100.x` address is refused. `t3w peer link` runs `t3w` on the other computer over
+SSH and links both directions (stock alone: `t3 pair` there, then `t3 environment
+link URL --pairing-code CODE --access full-access` here, and the reverse). A link
+grants full control of the other T3 server: after removing one, revoke this
+computer's session there under Settings → Sharing & access. Join the companions
+from sliara first so it stays the allocation coordinator; `t3w doctor --only
+companion` checks their links.

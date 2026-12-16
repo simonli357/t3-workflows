@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 
 export const MANAGED_BEGIN = "<!-- BEGIN T3 MANAGED INSTRUCTIONS -->";
@@ -52,6 +52,14 @@ export function combineInstructions(sharedText, globalText) {
     throw new Error("Managed instructions text cannot contain block markers.");
   }
   return body;
+}
+
+/** What every session is told about where it runs, as the fork's server once sent with each turn. */
+export function hostFacts(host = hostname()) {
+  return `T3 host runtime facts (separate from global instructions): ${JSON.stringify({ host })}. ` +
+    "Your session workspace is your working directory. When it is inside a workenv job (the nearest folder above it " +
+    "that holds .workenv.json), that job's tmp, build, cache, downloads, outputs and evidence folders are the defaults " +
+    "for what you generate.";
 }
 
 /**
@@ -405,6 +413,7 @@ export function syncManagedInstructions({
   platform = process.platform,
   expand,
   check = false,
+  host = hostname(),
 } = {}) {
   const shared = readJsonOptional(sharedFile) ?? {};
   const sharedText = typeof shared.sharedInstructions === "string" ? shared.sharedInstructions : "";
@@ -413,7 +422,7 @@ export function syncManagedInstructions({
     globalFile,
     { check },
   );
-  const body = combineInstructions(sharedText, globalText);
+  const body = [combineInstructions(sharedText, globalText), hostFacts(host)].filter(Boolean).join("\n\n");
   const t3Settings = readJsonOptional(settingsFile);
   const targets = resolveInstructionTargets({
     home,
