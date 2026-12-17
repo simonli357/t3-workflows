@@ -234,7 +234,8 @@ def go_back(it, record, args):
     if WINDOWS:
         previous = Path(record['previousDesktop'])
         if previous.exists():
-            it.prepared = home / 'runtime' / ('desktop-' + record['version'])
+            # Named after what is installed now: a later release already set the switched version aside.
+            it.prepared = home / 'runtime' / ('desktop-' + release.installed_version(args, home))
             it.start(previous)
         else:  # the switch failed before the desktop folders changed places
             it.launch()
