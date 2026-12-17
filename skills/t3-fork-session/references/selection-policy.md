@@ -8,9 +8,10 @@ the same choice without starting anything:
 - Account: `account`, its instance ID. Exact: drained there means refused.
 - Model: `model`, the model ID, with the table's effort; add `effort` to pin that
   too. A pinned model that is drained everywhere is replaced like any other.
-- Provider family: `driver` (`"claudeAgent"` or `"codex"`), only when the user
-  asked for that family. Without it the server ranks Claude and Codex accounts
-  together, so never add it to steer the choice yourself.
+- Provider family: `driver` (such as `"claudeAgent"` or `"codex"`), only when
+  the user asked for that family. Without it the server ranks the accounts of
+  every enabled provider that has a table together, so never add it to steer
+  the choice yourself.
 
 Preserve every pin on retries.
 
@@ -34,6 +35,13 @@ his message. This holds for account, model, effort and computer.
 
 ## How the server chooses
 
+Rate the hardest decision and the greatest consequence separately. Reading a
+hard bug without editing can be 7/2. Watching training is 2/2, or 2/5 if the
+worker may restart it. Drafting is not sending. Use the full brief when the
+prompt only points to one. If the worker's authority is unclear, score the
+work that is clearly assigned and keep the review boundary. Stakes of 8 or
+more can add 15 minutes to the wait for a reset.
+
 The table gives a model and effort for the scores. Each account's limits are
 projected to the job's end (learned costs, every working session on the login,
 outside use). Of accounts lasting the job, the one furthest behind its daily
@@ -44,8 +52,8 @@ nowhere, a start waits for a reset within 30 minutes (45 at stakes 8+), else
 takes the nearest rung that fits (two at most), else the fallback, else the
 account lasting longest. A Codex account never changes model.
 
-Without `driver`, every Claude and Codex account that is on for workers is in
-that one ranking, each judged on its own family's table entry; each account
+Without `driver`, every account that is on for workers, of each enabled
+provider that has a table, is in that one ranking, each judged on its own family's table entry; each account
 line names the model it was judged on. An account is kept out by
 `workersOffAccounts` (its Workers switch), one list on the coordinator for every
 computer.

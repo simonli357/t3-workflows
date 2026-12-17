@@ -17,9 +17,26 @@ allocation chose.
 1. **Name.** `t3w profile [--project NAME_OR_PATH]` prints the account aliases,
    models, fixed efforts and the project's naming policy. Name the worker as in
    [conventions.md](references/conventions.md).
-2. **Scores.** Give `difficulty` and `stakes`, integers 0-10 (0-3 routine, 4-6
-   moderate, 7 demanding, 8 very demanding, 9 extreme), and the job's length in
-   `hours`. The server picks account, model and effort. Pin one only when the
+2. **Scores.** Choose one number per line from the work you are assigning, and
+   use the highest case that matches. Give the job's length separately in
+   `hours`, and the same values for preview and start.
+   - `difficulty`, what the worker must figure out: 2 follow a known
+     procedure, 5 solve one bounded problem with a clear check, 7 diagnose
+     across components or balance competing goals, 9 invent and validate a new
+     method when the approach is unknown.
+   - `stakes`, what could go wrong before the next review: 2 private analysis,
+     a draft or monitoring only, 5 a change for review, a restartable run or
+     capped spend, 8 change shared main, a live install or the user's files, 9
+     risk irreversible loss, external disclosure or a binding action. Score
+     only what this worker may do; a score never grants permission.
+
+   Use 0/0 for one harmless check such as returning the hostname. A long wait
+   only raises `hours`. A release rehearsal on copies is 7/5; running a proven
+   update on shared main is 2/8. Opening or updating a pull request is 5,
+   merging an approved one is 8, a one-line note or log row on main is 5, and
+   a draft only the user sends is 2.
+
+   The server picks account, model and effort. Pin one only when the
    user named it for this worker. A choice the user gave for several workers
    ("use XY from now on") ends 24 hours after he gave it: then stop pinning,
    see [selection-policy.md](references/selection-policy.md). A fork keeps its
@@ -55,7 +72,7 @@ allocation chose.
    cause, then start again with a new assignment ID and thread ID.
 
 **Fresh:** call `t3_start_allocated_assignment`. Modes come from the master; supply
-no owner ID or mode fields.
+no owner ID or mode fields. The example is a fix across components, for review.
 
 ```json
 {
