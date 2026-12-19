@@ -361,8 +361,9 @@ def update(args, cfg, state, report):
         run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600)
         # Named after upstream's version and our commit: the runtime folder must differ from a stock
         # install of the same version and from last week's patches on it.
-        ver = (target_name[1:] if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag[1:]) \
-            + '+custom.' + run(['git', '-C', src, 'rev-parse', 'HEAD'])[:12]
+        # The upstream release this build is of: --onto a stable tag builds that release, with its own resource monitor.
+        base_release = target_name if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag
+        ver = base_release[1:] + '+custom.' + run(['git', '-C', src, 'rev-parse', 'HEAD'])[:12]
         node = node26(None, job, required_node(src))
         env = clean_env()
         env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
@@ -391,7 +392,7 @@ def update(args, cfg, state, report):
             except Exception as error:  # on a busy computer browser tests can fail to load; a real fault fails twice
                 log(f'Checking once more: {str(error)[:200]}')
                 run(check, cwd=src, env=env, timeout=3600)
-        archives = build(src, job, env, ver, release_tag)
+        archives = build(src, job, env, ver, base_release)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
