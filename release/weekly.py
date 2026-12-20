@@ -65,6 +65,20 @@ def ssh(host, command, **kwargs):
     return run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', host, command], **kwargs)
 
 
+def copy(files, target):
+    """scp, started again when the connection drops (studio's Wi-Fi does): a dead link fails within a minute."""
+    args = ['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
+            *files, target]
+    for attempt in range(1, 6):
+        try:
+            return run(args)
+        except (Stop, subprocess.TimeoutExpired) as error:
+            if attempt == 5:
+                raise
+            log(f'Copy {attempt} failed, trying again in 30 s: {str(error)[-300:]}')
+            time.sleep(30)
+
+
 def remote_job(computer, name):
     workenv = 'cmd /d /c workenv.cmd' if computer.get('windows') else 'workenv'
     out = ssh(computer['ssh'], f'{workenv} job --session {uuid.uuid4()} --cwd "{computer["repo"]}" --format json'
@@ -235,8 +249,7 @@ def windows(computer, archive, ver, report, carry_over):
     root = remote_job(computer, 'T3 weekly update Windows check')
     host = computer['ssh']
     files = [HERE / n for n in ('release.py', 'repack.py', 'trial.py', 'windows_check.py')] + [archive]
-    run(['scp', '-q', '-o', 'BatchMode=yes', *files, *([carry_over] if carry_over else []),
-         f'{host}:{root.replace(chr(92), "/")}/'], timeout=1800)
+    copy([*files, *([carry_over] if carry_over else [])], f'{host}:{root.replace(chr(92), "/")}/')
     out = ssh(host, f'cd /d "{root}" && py -3 -B windows_check.py --archive "{archive.name}" --version {ver}'
               + (f' --carry-over {carry_over.name}' if carry_over else ''), timeout=2400, check=False)
     report['windows'] = {'host': host, 'job': root, 'output': out[-3000:]}
@@ -272,8 +285,7 @@ def release(cfg, archives, runtimes, dry_run, report):
                 timeout=7200)
         elif not computer.get('windows'):
             root = remote_job(computer, 'T3 weekly update release')
-            run(['scp', '-q', '-o', 'BatchMode=yes', archives['linux'], runtimes['linux'] / 'package.json',
-                 f'{computer["ssh"]}:{root}/'], timeout=1800)
+            copy([archives['linux'], runtimes['linux'] / 'package.json'], f'{computer["ssh"]}:{root}/')
             folder = runtimes['linux'].name
             ssh(computer['ssh'], f'cd {root} && tar -xzf {archives["linux"].name} && mv package.json {folder}/ && '
                 f'node ~/t3-workflows/bin/t3w.mjs release --line v2 --prebuilt-runtime {root}/{folder} '
@@ -292,10 +304,9 @@ def release(cfg, archives, runtimes, dry_run, report):
                               ' > release.log 2>&1\r\n'
                               # A digit right before >> would name a handle; the space keeps it text.
                               'echo exit=%ERRORLEVEL% >> release.log\r\n')
-            run(['scp', '-q', '-o', 'BatchMode=yes', script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json',
-                 f'{host}:{remote}/'])
+            copy([script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json'], f'{host}:{remote}/')
             for archive, file in (('win', 'runtime.zip'), ('desktop', 'desktop.zip')):
-                run(['scp', '-q', '-o', 'BatchMode=yes', archives[archive], f'{host}:{remote}/{file}'], timeout=1800)
+                copy([archives[archive]], f'{host}:{remote}/{file}')
             ssh(host, f'powershell -NoProfile -ExecutionPolicy Bypass -File "{root}\\weekly-release.ps1" -Task {task}')
             deadline = time.monotonic() + 7200
             while 'exit=' not in (done := subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'type "{root}\\release.log"'],
