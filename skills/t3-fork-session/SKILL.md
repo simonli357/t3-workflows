@@ -118,6 +118,7 @@ A worker limit the user gives you ("at most 3 workers", "1 on BIZ") is yours
 alone: T3 does not store it. Remember it and keep to it.
 
 A standing preference is set once with `t3_allocation_policy`, never per start.
+Its reply leaves out learned costs and the account list; `detail: true` adds them.
 
 | The user says            | Input                                                                                                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -148,11 +149,18 @@ resuming anything.
 
 ## Read a worker
 
-- `t3_worker_list` rediscovers your workers after compaction or a restart; the
-  result is `{workers: [...]}`.
+- `t3_worker_list` looks workers up on every computer in one call, one line
+  each: name, computer, state and for how long, account/model, master,
+  undelivered reports, threadId. Yours by default; `owner` takes another
+  master's name or threadId, or `"any"`. Filter by `project`, `computer`,
+  `state` (`running,waiting,idle,failed,archived,settled`; settled is hidden
+  unless asked) or `name`. Newest first, 40 lines unless `limit`;
+  `detail: true` returns full records. A worker whose session was deleted shows
+  once as `gone`, then drops off.
 - `t3_worker_read` continues from the last read, including intermediate updates.
-- `t3_session_find` gives the recent prompts and final replies across every
-  computer, plus `lastError` and `usageLimitResetAt` when a report is missing.
+- `t3_session_find` shows any session's master (`owner`) and, for a worker, its
+  `assignment` and `latestReport`, plus recent prompts and final replies across
+  every computer, and `lastError` and `usageLimitResetAt` when a report is missing.
 
 Do not poll or build watchers: reports wake an idle master, so continue other
 work or end the turn. Answer a user's status question without prompting workers.
@@ -203,8 +211,8 @@ Call `t3_session_find` directly (no command line, no computer name):
 
 This read-only lookup covers current, settled and archived sessions in every
 project on this computer and every linked computer. A unique match returns its
-state, computer, working directory, and last 3 prompts and final replies within
-`chars` (default 16000, max 64000).
+state, computer, working directory, its master if it is a worker, and last 3
+prompts and final replies within `chars` (default 16000, max 64000).
 
 - Duplicate names return candidates. Disambiguate from the user's context, then
   rerun with `threadId` (or narrow with `project` or `computer`); never take the
