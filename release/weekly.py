@@ -86,10 +86,12 @@ def copy(files, target):
             if stalled > 10:
                 raise failure
             last = max(last, there or 0)
-            log(f'Copy stopped at {there or 0} of {size} bytes, going on in 30 s: {str(failure)[-300:]}')
+            log(f'Copy stopped at {last} of {size} bytes, going on in 30 s: {str(failure)[-300:]}')
             time.sleep(30)
+            if there is None:
+                continue
             # reput goes on only with a file that is there and shorter; put starts over.
-            resume = 'reput' if there and there < size else 'put'
+            resume = 'reput' if 0 < there < size else 'put'
             try:
                 sftp(host, options, f'{resume} "{file}" "{remote}"')
             except (Stop, subprocess.TimeoutExpired) as error:
@@ -104,12 +106,13 @@ def sftp(host, options, command):
 
 
 def remote_size(host, options, remote):
-    """None when the file is not there or the computer does not answer."""
+    """0 when the file is not there, None when the computer does not answer."""
     try:
-        listed = sftp(host, options, f'ls -ln "{remote}"')
-        return int(listed.splitlines()[-1].split()[4])
-    except (Stop, subprocess.TimeoutExpired, IndexError, ValueError):
+        return int(sftp(host, options, f'ls -ln "{remote}"').splitlines()[-1].split()[4])
+    except subprocess.TimeoutExpired:
         return None
+    except Stop as error:
+        return 0 if 'not found' in str(error) else None
 
 
 def remote_job(computer, name):
