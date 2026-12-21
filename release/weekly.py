@@ -151,6 +151,8 @@ def build(src, job, env, ver, release_tag):
     run(['vp', 'run', '--filter', 't3', 'build'], cwd=src, env=env)
     run(['node', 'scripts/apply-web-brand-assets.ts', 'production', 'apps/server/dist/client'], cwd=src, env=env)
     # Our patches do not touch the native resource monitor: take it from upstream's checked release archives.
+    # A rerun in the same job (--job) replaces what the earlier run left there.
+    shutil.rmtree(official, ignore_errors=True)
     official.mkdir(parents=True)
     names = [f't3-{release_tag[1:]}-linux-x64.tar.gz', f't3-{release_tag[1:]}-win32-x64.zip']
     run(['gh', 'release', 'download', release_tag, '-R', 'pingdotgg/t3code', '-D', official,
@@ -191,6 +193,7 @@ def desktop(src, job, env, ver, monitor, wsl_runtime):
 
 def runtime_dir(archive, root, manifest):
     """The trial and `t3w release --prebuilt-runtime` take an unpacked runtime with a package.json."""
+    shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
     with tarfile.open(archive) as bundle:
         bundle.extractall(root, filter='tar')
@@ -215,6 +218,10 @@ def trial(job, runtime, report, carry_over):
     live = Path.home() / '.t3/userdata' / ('state.sqlite' if carry_over else 'statev2.sqlite')
     room(job, live.stat().st_size, 'a snapshot of ' + str(live))
     source = job / 'trial-source'
+    if (job / 'trial').exists():  # a failed trial kept its copies for inspection; a rerun replaces them
+        run([*TRIAL, 'stop', '--job', job], check=False)
+        shutil.rmtree(job / 'trial')
+    shutil.rmtree(source, ignore_errors=True)
     log(f'Snapshot of {live}')
     vacuum(live, source / 'userdata' / live.name)
     size = (source / 'userdata' / live.name).stat().st_size
@@ -414,6 +421,7 @@ def update(args, cfg, state, report):
         if not args.quick:
             windows(cfg['windows'], archives['win'], ver, report, carry_over)
         runtimes['win'] = job / 'outputs/win' / archives['win'].stem
+        shutil.rmtree(job / 'outputs/win', ignore_errors=True)
         (runtimes['win']).mkdir(parents=True)
         save(runtimes['win'] / 'package.json', manifest)
         if args.quick:  # not recorded as passed: the next weekly run checks it in full
