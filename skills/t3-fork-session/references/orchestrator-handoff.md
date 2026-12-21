@@ -9,7 +9,7 @@ Keeps the session and its conversation.
 
 Call `t3_worker_control` with `threadId` and `modelSelection`
 (`{instanceId, model, options}`, for example
-`{"instanceId": "claude_eva", "model": "claude-sonnet-5-5", "options": [{"id": "effort", "value": "low"}]}`).
+`{"instanceId": "claude_eva", "model": "claude-sonnet-5-6", "options": [{"id": "effort", "value": "low"}]}`).
 Keep every value the user did not change.
 
 A running turn finishes on the old profile: the result shows

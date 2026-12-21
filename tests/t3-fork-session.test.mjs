@@ -364,7 +364,7 @@ test("Antigravity accepts alias, display name or instance ID and uses reasoningE
     ["Antigravity", "gemini-4-carbon", "gemini-4-carbon", "high"],
     ["antigravity", "hydrogen", "gemini-4-hydrogen", "xhigh"],
     ["AG", "opus", "claude-opus-5-5", "high"],
-    ["Antigravity", "claude-sonnet-5-5", "claude-sonnet-5-5", "high"],
+    ["Antigravity", "sonnet", "claude-sonnet-5-5", "high"],
   ]) {
     const plan = planFork(data.shell, data.config, { ...data.input, fresh: true, mcpPlan: true, provider: providerName, model: modelInput });
     assert.equal(plan.provider, "AG");
