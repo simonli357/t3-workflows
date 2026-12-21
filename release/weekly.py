@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import traceback
 import uuid
@@ -66,17 +67,49 @@ def ssh(host, command, **kwargs):
 
 
 def copy(files, target):
-    """scp, started again when the connection drops (studio's Wi-Fi does): a dead link fails within a minute."""
-    args = ['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
-            *files, target]
-    for attempt in range(1, 6):
-        try:
-            return run(args)
-        except (Stop, subprocess.TimeoutExpired) as error:
-            if attempt == 5:
-                raise
-            log(f'Copy {attempt} failed, trying again in 30 s: {str(error)[-300:]}')
+    """scp to HOST:PATH. When the connection drops (studio's Wi-Fi does), a dead link fails within a minute and
+    sftp goes on from where each file stopped, so a weak link still finishes a large build."""
+    options = ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15',
+               '-o', 'ServerAliveCountMax=4']
+    try:
+        return run(['scp', *options, *files, target])
+    except (Stop, subprocess.TimeoutExpired) as error:
+        failure = error
+    host, path = target.split(':', 1)
+    for file in files:
+        size, stalled, last = Path(file).stat().st_size, 0, -1
+        remote = path + Path(file).name if path.endswith('/') else path
+        if re.match('[A-Za-z]:', remote):  # sftp reads C:/ as a relative path
+            remote = '/' + remote
+        while (there := remote_size(host, options, remote)) != size:
+            stalled = 0 if there is not None and there > last else stalled + 1
+            if stalled > 10:
+                raise failure
+            last = max(last, there or 0)
+            log(f'Copy stopped at {there or 0} of {size} bytes, going on in 30 s: {str(failure)[-300:]}')
             time.sleep(30)
+            # reput goes on only with a file that is there and shorter; put starts over.
+            resume = 'reput' if there and there < size else 'put'
+            try:
+                sftp(host, options, f'{resume} "{file}" "{remote}"')
+            except (Stop, subprocess.TimeoutExpired) as error:
+                failure = error
+
+
+def sftp(host, options, command):
+    with tempfile.NamedTemporaryFile('w', suffix='.sftp') as batch:
+        batch.write(command + '\n')
+        batch.flush()
+        return run(['sftp', *options, '-b', batch.name, host], timeout=7200)
+
+
+def remote_size(host, options, remote):
+    """None when the file is not there or the computer does not answer."""
+    try:
+        listed = sftp(host, options, f'ls -ln "{remote}"')
+        return int(listed.splitlines()[-1].split()[4])
+    except (Stop, subprocess.TimeoutExpired, IndexError, ValueError):
+        return None
 
 
 def remote_job(computer, name):
