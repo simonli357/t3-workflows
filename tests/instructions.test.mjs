@@ -273,3 +273,10 @@ test("resolveInstructionTargets follows symlinked instruction files without brea
   });
   assert.deepEqual(targets, [realFile]);
 });
+
+test("homes named in instructionsSkip keep their own instructions only", () => {
+  const home = tmpRoot();
+  for (const dir of [".claude", ".codex", ".claude-studio"]) mkdirSync(path.join(home, dir));
+  const targets = resolveInstructionTargets({ home, skillHomes: [path.join(home, ".claude-studio")], skipHomes: ["~/.claude", "~/.codex"] });
+  assert.deepEqual(targets, [path.join(home, ".claude-studio", "CLAUDE.md")]);
+});

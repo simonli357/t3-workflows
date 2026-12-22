@@ -22,7 +22,7 @@ t3w spawn --project /path/to/repo --provider SL --model sol --name review_worker
 
 Project resolution uses `--project` (profile name or path), then `T3_WORKFLOWS_PROJECT`, then the current primary Git checkout. It never infers a project from the installed skill location. Unknown projects use their own checkout. Profile names, paths, base prompts/names, account overrides and enabled accounts are configuration. Accounts live in `shared/accounts.json` and models in the skill's `references/models.json`; project naming policy lives in the selected profile. There is no scripted account ranking.
 
-`T3_WORKFLOWS_CONFIG` overrides the config path. `skillHomes` lists account configuration roots. `enabledAccounts` can limit the aliases used on a machine; other accounts are not assumed installed. The connection settings accept explicit server/home/CLI overrides as before.
+`T3_WORKFLOWS_CONFIG` overrides the config path. `skillHomes` lists account configuration roots. `instructionsSkip` lists the ones whose instruction files stay as they are, such as another person's account on that computer. `enabledAccounts` can limit the aliases used on a machine; other accounts are not assumed installed. The connection settings accept explicit server/home/CLI overrides as before.
 
 Find and message sessions with the companion's `t3_session_find` and `t3_session_send`; move one with `t3_session_move`.
 

@@ -183,6 +183,7 @@ export function resolveInstructionTargets({
   skillHomes = [],
   t3Settings = null,
   extraFiles = [],
+  skipHomes = [],
   env = {},
   platform = process.platform,
   expand = (value) => (value === "~" ? home : value.startsWith("~/") ? path.join(home, value.slice(2)) : path.resolve(value)),
@@ -265,9 +266,12 @@ export function resolveInstructionTargets({
     ...(extraFiles ?? []).filter((file) => typeof file === "string" && file.trim()).map((file) => path.resolve(expand(file.trim()))),
   ];
 
+  const same = (dir) => (platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir));
+  const skipped = new Set((skipHomes ?? []).map((dir) => same(expand(dir))));
   const targets = [];
   const seen = new Set();
   for (const candidate of candidates) {
+    if (skipped.has(same(path.dirname(candidate)))) continue; // someone else's account on this computer
     if (!isDirectoryFollowSymlink(path.dirname(candidate))) continue;
     let resolved = path.resolve(candidate);
     try {
@@ -408,6 +412,7 @@ export function syncManagedInstructions({
   accounts = {},
   skillHomes = [],
   extraFiles = [],
+  skipHomes = [],
   env = {},
   platform = process.platform,
   expand,
@@ -431,6 +436,7 @@ export function syncManagedInstructions({
     skillHomes,
     t3Settings,
     extraFiles,
+    skipHomes,
     env,
     platform,
     expand,

@@ -90,6 +90,7 @@ const instructionResult = syncManagedInstructions({
   accounts,
   skillHomes: settings.skillHomes,
   extraFiles: settings.instructionFiles,
+  skipHomes: settings.instructionsSkip,
   env: process.env,
   expand: expandPath,
   check,
