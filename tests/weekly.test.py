@@ -73,6 +73,8 @@ lab, me, args = Path(LAB), Path(sys.argv[0]).name, sys.argv[1:]
 call = ' '.join([me, *args])
 with (lab / 'calls').open('a') as calls:
     calls.write(call + chr(10))
+if me == 'notify-send':
+    sys.exit()
 def pop(name, change):
     file = lab / name
     state = json.loads(file.read_text())
@@ -84,7 +86,7 @@ def fault(faults):
         if f[0] in call and f[2]:
             f[2] -= 1
             return f[1]
-if me != 'notify-send' and (text := pop('faults', fault)):
+if text := pop('faults', fault):
     sys.exit(print(text) or 1)
 option = lambda name: args[args.index(name) + 1]
 def bundle(path, folder):
