@@ -763,8 +763,9 @@ class Windows:
         # Starts whichever desktop is installed.
         self.closing = False
         # The app outlives the release, so it must not use the release job's folders.
+        port = {} if self.port == 3773 else {'T3CODE_PORT': str(self.port)}  # 3773 is what the app takes by itself
         self.child = subprocess.Popen([str(self.executable)], cwd=self.executable.parent,
-                                      env={**clean_env(STARTED_WITH), **self.env})
+                                      env={**clean_env(STARTED_WITH), **port, **self.env})
 
     def alive(self):
         return self.child is None or self.child.poll() is None
