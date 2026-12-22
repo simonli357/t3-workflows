@@ -9,6 +9,7 @@ switchover.py where there is no T3 or an older one. Both keep the old version un
 goes to the log; what the person at the computer reads is one plain sentence.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -190,7 +191,8 @@ def install(args):
             it = switchover.controller(argparse.Namespace(port=port, desktop=desktop.desktop, close_seconds=600, rehearsal=False), HOME, job)
             it.launch() if WINDOWS else logged(HOME / 'runtime/versions' / version / 't3', 'service', 'install')
             try:
-                release.health(port, version, 5, 5000, {}, it.alive)
+                with LOG.open('a', encoding='utf-8') as out, contextlib.redirect_stdout(out):
+                    release.health(port, version, 5, 5000, {}, it.alive)
             except release.Unhealthy as error:
                 raise Plain(f'T3 is installed but does not start ({error}). Restart the computer, {AGAIN}') from error
         companion(port, version)
@@ -211,8 +213,8 @@ def done(port, version, first):
         app.write_text(f'[Desktop Entry]\nType=Application\nName=T3 Code\nExec=xdg-open http://127.0.0.1:{port}/\n'
                        f'Icon={HOME}/runtime/versions/{version}/client/apple-touch-icon.png\nCategories=Development;\n')
         if sys.stdin.isatty():
-            say("\nT3's built-in browser needs Ubuntu's permission once. You can be asked for your password.")
-            if subprocess.run(['sudo', t3, 'browser', 'setup', '--base-dir', HOME]).returncode:
+            say("T3's built-in browser needs Ubuntu's permission once. You can be asked for your password.")
+            if subprocess.run(['sudo', '-v']).returncode or logged('sudo', '-n', t3, 'browser', 'setup', '--base-dir', HOME):
                 say(f'Skipped. Everything else works; to do it later: sudo {t3} browser setup')
     link = json.loads(subprocess.run([t3, 'auth', 'pairing', 'create', '--base-dir', HOME, '--base-url', f'http://127.0.0.1:{port}',
                                       '--json'], capture_output=True, text=True, check=True).stdout)
@@ -222,7 +224,7 @@ def done(port, version, first):
     say(f'\nT3 {version} is running and starts with the computer.\n\n'
         f'Open it in a browser on this computer (this link works once, for a few minutes):\n  {url}\n'
         f'After that: http://127.0.0.1:{port} or "T3 Code" in the app menu.\n\n'
-        'Phone: install "T3 Code" from the App Store or Google Play, then run  t3 up  here and follow it.')
+        'Phone: install "T3 Code" from the App Store or Google Play, then run  ~/.local/bin/t3 up  here and follow it.')
 
 
 def back():

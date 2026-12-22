@@ -144,7 +144,7 @@ class SwitchoverTests(unittest.TestCase):
 
     def test_an_older_fork_without_some_tables_is_prepared_too(self):
         (self.home / 'userdata/statev2.sqlite').unlink()
-        release.carry_over(self.home / 'userdata', '.bail on\nDROP TABLE never_there;\nALTER TABLE effect_sql_migrations DROP COLUMN gone;\n'
+        release.carry_over(self.home / 'userdata', '-- a comment\n\nDROP TABLE never_there;\nALTER TABLE effect_sql_migrations DROP COLUMN gone;\n'
                            '-- a comment; with a semicolon\nDELETE FROM effect_sql_migrations WHERE migration_id >= 55;')
         self.assertEqual(self.ledger('statev2.sqlite'), [1])
 

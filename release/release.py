@@ -214,8 +214,7 @@ def carry_over(userdata, sql):
     with closing(sqlite3.connect(v2, isolation_level=None)) as db:
         statement = ''
         for line in sql.splitlines(True):
-            if statement or not line.lstrip().startswith('.'):  # .bail and the like are for the sqlite3 shell
-                statement += line
+            statement += line
             if sqlite3.complete_statement(statement):
                 try:
                     db.execute(statement)

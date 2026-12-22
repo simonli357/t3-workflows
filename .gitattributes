@@ -6,8 +6,10 @@
 /CLAUDE.md export-ignore
 /README.md export-ignore
 /docs export-ignore
+/hooks export-ignore
 /profiles export-ignore
 /tests export-ignore
+/bin/check-private.mjs export-ignore
 /bin/run-checks.mjs export-ignore
 /release/trial*.py export-ignore
 /release/weekly* export-ignore

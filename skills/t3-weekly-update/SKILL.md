@@ -25,6 +25,8 @@ and the companion service is its `companion` branch.
 3. For a small change of our own between weekly updates (screens, texts), test what
    changed and run `t3w release weekly --quick`: it only builds, in about 5 minutes.
    The full run is for a new upstream release or a change to the server's data.
+   Once it is installed and works, `t3w release weekly --publish JOB` offers it to other people's
+   computers too; a full run publishes by itself.
 4. If this computer is short of memory or busy, run it on another Linux computer, with
    `T3_WORKFLOWS_CONFIG` pointing at a copy of this computer's `config.json` in your job
    there and `VITEST_MAX_WORKERS=3 NODE_OPTIONS=--max-old-space-size=6144`. Copy the

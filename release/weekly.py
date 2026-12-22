@@ -395,15 +395,13 @@ def publish(cfg, job):
     run(['sh', '-c', 'git -C "$1" archive FETCH_HEAD companion ":!*.test.mjs" ":!*.md" | tar -xC "$1" && '
          'git -C "$2" archive --prefix=workflows/ HEAD | tar -xC "$1"', '-', main, HERE.parent])
     git('add', '-A')
-    # upstream.private in this computer's config: what must never leave it, such as names of computers and people.
-    if words := '|'.join(cfg.get('private', [])):
-        if found := git('grep', '--cached', '-inE', words, check=False):
-            raise Stop('Not published: `main` would name private things:\n' + found[:1500])
-        if found := run(['sh', '-c', '{ tar -xzOf t3-linux-x64.tar.gz; unzip -p t3-windows-x64.zip; unzip -p t3-windows-x64-desktop.zip;'
-                         ' cat package.json; } | grep -aoiE ".{0,40}($1)" | head -20', '-', words], cwd=files):
-            raise Stop('Not published: the build names private things:\n' + found[:1500])
+    # The patches were checked before the build. What a build can add to them is the folder it ran in.
+    if found := run(['sh', '-c', '{ tar -xzOf t3-linux-x64.tar.gz; unzip -p t3-windows-x64.zip; unzip -p t3-windows-x64-desktop.zip;'
+                     ' cat package.json; } | grep -aoF -m 9 -e "$1" -e "$2"', '-', Path.home(), job], cwd=files, check=False):
+        raise Stop('Not published: the build names folders of this computer:\n' + found)
     if git('status', '--porcelain'):
         git('commit', '--quiet', '-m', f'chore: companion and t3w for T3 {ver}')
+        run(['node', HERE.parent / 'bin/check-private.mjs', main, 'origin/main..HEAD'])
         git('push', '--quiet', 'origin', 'HEAD:main')
     token = subprocess.run(['gh', 'auth', 'token', '--user', owner], capture_output=True, text=True, check=True).stdout.strip()
     tag = 't3-' + ver.replace('+', '-')
