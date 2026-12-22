@@ -7,12 +7,9 @@
 /README.md export-ignore
 /docs export-ignore
 /profiles export-ignore
-/shared-settings.json export-ignore
 /tests export-ignore
 /bin/run-checks.mjs export-ignore
 /release/trial*.py export-ignore
 /release/weekly* export-ignore
 /release/windows_check.py export-ignore
 /skills/t3-weekly-update export-ignore
-/skills/t3-fork-session/references/accounts.json export-ignore
-/skills/t3-fork-session/references/widget.md export-ignore
