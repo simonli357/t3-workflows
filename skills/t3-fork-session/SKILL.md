@@ -12,7 +12,8 @@ session when its context is useful or the user asks. Use only the worker tools
 below; the companion MCP server serves them (Claude names them
 `mcp__companion__TOOL`). T3 refuses `t3_thread_launch`, `create_threads`,
 `delegate_task` and `t3_thread_transfer` forks, so a worker lands only where the
-allocation chose.
+allocation chose. If this session has no companion tools, call one from a shell
+with `t3w companion TOOL input.json`, as in `t3w companion t3_worker_list`.
 
 1. **Name.** `t3w profile [--project NAME_OR_PATH]` prints the account aliases,
    models, fixed efforts and the project's naming policy. Name the worker as in
