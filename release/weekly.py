@@ -8,7 +8,9 @@ time, so a conflict names its patch (every conflicting patch is listed); runs up
 for the changed areas, which include our patches' tests; builds the Linux and Windows runtimes
 with the patched web client the way upstream's release does; starts the Linux runtime in the
 trial sandbox on a copy of this computer's data and the Windows runtime on the Windows computer
-on a copy of its data. A failure stops the run, changes nothing on any computer and notifies.
+on a copy of its data. A passing problem (a Git lock, a dropped connection, a port in use) is tried again
+after a wait. Any other failure stops the run, changes nothing on any computer and notifies once; started
+again for the same commits, the run goes on in the same job after the last finished step.
 When everything passes it pushes the rebased first series as patches/v<new> and publishes the build:
 a release on the same repository and its `main`, from which install.sh and install.ps1 there set up
 other people's computers (`--publish JOB` does only that, for a --quick build). Installing is a second
@@ -17,12 +19,14 @@ The t3-weekly-update skill runs both.
 """
 import argparse
 import fcntl
+import functools
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -37,10 +41,23 @@ from release import GIB, carry_over as carry, clean_env, ledger, node26, read, r
 HERE = Path(__file__).resolve().parent
 TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
 CONFIG = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
+SLOW = 4 * 3600  # for one build or check: minutes on an idle computer, over an hour on a busy one
+WAITS = (60, 300, 900)  # seconds before each new try of a step that a passing problem stopped
+PASSING = re.compile(
+    r"\.lock': File exists|cannot lock ref|moved during the run|EADDRINUSE|address already in use|"
+    r'Connection (?:reset|refused|closed|timed out)|closed by remote host|Broken pipe|Operation timed out|i/o timeout|'
+    r'TLS handshake timeout|Could not resolve host|name resolution|No route to host|Network is unreachable|early EOF|'
+    r'unexpected disconnect|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|HTTP (?:429|5\d\d)|'
+    r'timed out after \d+ seconds|'  # the short limits of workenv and the trial
+    r'\(exit (?:-9|137)\)', re.I)  # killed, which here means short of memory
 
 
 class Stop(Exception):
     """A failed step; the message is the notification."""
+
+
+class Fault(Stop):
+    """A failure that a new try cannot change, whatever its message says."""
 
 
 def log(message):
@@ -51,13 +68,90 @@ def run(args, *, cwd=None, env=None, timeout=1800, check=True):
     """Run a step; output goes to the journal, and a failure stops with its last lines."""
     args = [str(a) for a in args]
     log('+ ' + shlex.join(args))
-    result = subprocess.run(args, cwd=cwd, env=env, timeout=timeout, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    print(result.stdout, end='', flush=True)
-    if check and result.returncode:
-        tail = '\n'.join(result.stdout.strip().splitlines()[-25:])
-        raise Stop(f'{shlex.join(args[:4])} failed (exit {result.returncode}):\n{tail}')
-    return result.stdout.strip()
+    with subprocess.Popen(args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          stdin=subprocess.DEVNULL, start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except BaseException as error:
+            # Take along everything the step started: it would go on beside the next try.
+            output = end(process)
+            print(output, flush=True)
+            if not isinstance(error, subprocess.TimeoutExpired):
+                raise
+            raise Stop(f'{shlex.join(args[:4])} was stopped: not finished after {timeout / 60:.0f} minutes '
+                       f'(load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores):\n' + tail(output)) from None
+    print(output, end='', flush=True)
+    if check and process.returncode:
+        raise Stop(f'{shlex.join(args[:4])} failed (exit {process.returncode}):\n{tail(output)}')
+    return output.strip()
+
+
+def tail(output):
+    return '\n'.join(output.strip().splitlines()[-25:])
+
+
+def end(process):
+    for sign, seconds in ((signal.SIGTERM, 30), (signal.SIGKILL, 10)):
+        try:
+            os.killpg(process.pid, sign)
+            return process.communicate(timeout=seconds)[0]
+        except ProcessLookupError:
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    return ''
+
+
+def retry(report, name, action, src=None):
+    """Try a step again after a wait when a passing problem stopped it. The report lists every such try."""
+    for tries, wait in enumerate((*WAITS, None), 1):
+        try:
+            return action()
+        except (Stop, OSError) as error:
+            found = PASSING.search(str(error))
+            if isinstance(error, Fault) or not found:
+                raise
+            if wait is None:
+                raise Stop(f'{name} failed {tries} times over {sum(WAITS) // 60} minutes. {error}') from error
+            log(f'{name}: {error}\nTrying again in {wait} s, because "{found[0]}" can pass by itself')
+            report.setdefault('retries', []).append({'step': name, 'cause': str(error)[:1000]})
+            time.sleep(wait)
+            if src:
+                remove_dead_lock(src, str(error))
+
+
+def remove_dead_lock(src, message):
+    """A git that was killed leaves its lock behind for good. Remove it from the run's own worktree only, and
+    only when no process has it open."""
+    for name in re.findall(r"Unable to create '(.+?\.lock)': File exists", message):
+        lock = Path(name)
+        if (lock.exists() and str(lock.parent) == run(['git', '-C', src, 'rev-parse', '--absolute-git-dir'])
+                and subprocess.run(['fuser', '-s', lock]).returncode == 1):
+            log(f'Removing {lock}: no process has it open')
+            lock.unlink(missing_ok=True)
+
+
+class Steps:
+    """What this job finished for these commits: a run started again in it goes on after the last finished step."""
+
+    def __init__(self, job, commits, report):
+        self.file, self.src, self.report, self.commits = job / 'outputs/steps.json', job / 'repo', report, commits
+        saved = read(self.file) if self.file.exists() else {}
+        self.before = saved['done'] if saved.get('commits') == commits else {}
+        self.done = {}
+        for key, value in (saved['report'] if self.before else {}).items():
+            report.setdefault(key, value)
+
+    def __call__(self, name, action, *files):
+        """Later steps read `files` from the disk; when one is gone, the step runs again."""
+        if name in self.before and all(Path(f).exists() for f in files):
+            log(f'{name}: finished earlier in this job')
+            self.done[name] = self.before[name]
+            return self.done[name]
+        self.before = {}  # what followed this step was made from what it now makes again
+        self.done[name] = retry(self.report, name, action, self.src)
+        save(self.file, {'commits': self.commits, 'done': self.done, 'report': self.report})
+        return self.done[name]
 
 
 def version(name):
@@ -75,7 +169,7 @@ def copy(files, target):
                '-o', 'ServerAliveCountMax=4']
     try:
         return run(['scp', *options, *files, target])
-    except (Stop, subprocess.TimeoutExpired) as error:
+    except Stop as error:
         failure = error
     host, path = target.split(':', 1)
     for file in files:
@@ -96,7 +190,7 @@ def copy(files, target):
             resume = 'reput' if 0 < there < size else 'put'
             try:
                 sftp(host, options, f'{resume} "{file}" "{remote}"')
-            except (Stop, subprocess.TimeoutExpired) as error:
+            except Stop as error:
                 failure = error
 
 
@@ -111,8 +205,6 @@ def remote_size(host, options, remote):
     """0 when the file is not there, None when the computer does not answer."""
     try:
         return int(sftp(host, options, f'ls -ln "{remote}"').splitlines()[-1].split()[4])
-    except subprocess.TimeoutExpired:
-        return None
     except Stop as error:
         return 0 if 'not found' in str(error) else None
 
@@ -166,8 +258,11 @@ def rebase(src, parts, target, target_name, report):
         step = subprocess.run(['git', '-C', src, 'rebase', '--onto', git('rev-parse', 'HEAD'), part['base'], part['head']],
                               capture_output=True, text=True)
         while step.returncode and git('rev-parse', '-q', '--verify', 'REBASE_HEAD', check=False):
-            conflicts.append({'branch': part['branch'], 'patch': git('log', '-1', '--format=%h %s', 'REBASE_HEAD'),
-                              'files': git('diff', '--name-only', '--diff-filter=U').splitlines(),
+            files = git('diff', '--name-only', '--diff-filter=U').splitlines()
+            patch = git('log', '-1', '--format=%h %s', 'REBASE_HEAD')
+            if not files or conflicts and conflicts[-1]['patch'] == patch:
+                break  # not a conflict: git stopped for another reason, such as a lock of another process
+            conflicts.append({'branch': part['branch'], 'patch': patch, 'files': files,
                               'diff': '\n'.join(git('diff', check=False).splitlines()[:300])})
             step = subprocess.run(['git', '-C', src, 'rebase', '--skip'], capture_output=True, text=True)
         if step.returncode:
@@ -176,58 +271,111 @@ def rebase(src, parts, target, target_name, report):
             report['firstTip'] = git('rev-parse', 'HEAD')  # the first series alone, which a pass pushes
     if conflicts:
         report['conflicts'] = conflicts
-        raise Stop('\n'.join(f"Patch {c['patch']} ({c['branch']}) no longer applies to {target_name}. "
-                             f"Conflicts in: {', '.join(c['files'])}" for c in conflicts))
+        raise Fault('\n'.join(f"Patch {c['patch']} ({c['branch']}) no longer applies to {target_name}. "
+                              f"Conflicts in: {', '.join(c['files'])}" for c in conflicts))
     report['rebased'] = git('log', '--reverse', '--format=%h %s', f'{target}..HEAD').splitlines()
     run(['node', HERE.parent / 'bin/check-private.mjs', src, f'{target}..HEAD'])
 
 
-def build(src, job, env, ver, release_tag):
+def check(src, job, env, target, report):
+    """Upstream's checks of what our patches change. weekly-checks/vp keeps each check that passed on this commit."""
+    folder = job / 'outputs/checks' / report['commit'][:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    for record in folder.glob('*.json'):
+        if not read(record)['passed']:
+            record.unlink()
+    env = {**env, 'CHECK_CHANGED_TIMEOUT': str(SLOW), 'WEEKLY_CHECKS': str(folder), 'WEEKLY_VP': str(src / 'node_modules/.bin/vp'),
+           'PATH': os.pathsep.join([str(HERE / 'weekly-checks'), env['PATH']])}
+    if os.getloadavg()[0] > os.cpu_count():  # other work has the cores: more at a time only takes more memory
+        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', **env}
+    failure = None
+    try:
+        run(['node', 'scripts/check-changed.ts', target, '--compact'], cwd=src, env=env, timeout=3 * SLOW)
+    except Stop as error:
+        failure = error
+    records = [read(record) for record in folder.glob('*.json')]
+    report['secondTry'] = sorted({name for r in records if r['passed'] for name in r['secondTry']})
+    if report['secondTry']:
+        log('Failed once and passed when run again alone: ' + ', '.join(report['secondTry']))
+    if failed := [r for r in records if not r['passed']]:
+        # Tests had their second try already; another check can still have met a passing problem.
+        real = any(r['tests'] or not PASSING.search(r['cause']) for r in failed)
+        raise (Fault if real else Stop)("Upstream's checks failed. " + '\n'.join(
+            f"vp {r['check']}: {r['cause']}\nAll its output: {r['output']}" for r in failed))
+    if failure:
+        raise failure
+
+
+def build(steps, src, job, env, ver, release_tag):
     """Upstream's own release steps (release.yml, release-desktop.yml) for linux-x64 and win32-x64."""
     out, official = job / 'outputs/runtimes', job / 'downloads/official'
+    # Every start resets the tree to the commit, so these two are never kept from an earlier one.
     shutil.copyfile(src / '.env.example', src / '.env')  # the public T3 Connect values official builds bake in
     run(['node', 'scripts/update-release-package-versions.ts', ver], cwd=src, env=env)
-    run(['vp', 'run', '--filter', 't3', 'build'], cwd=src, env=env)
-    run(['node', 'scripts/apply-web-brand-assets.ts', 'production', 'apps/server/dist/client'], cwd=src, env=env)
+
+    def server():
+        run(['vp', 'run', '--filter', 't3', 'build'], cwd=src, env=env, timeout=SLOW)
+        run(['node', 'scripts/apply-web-brand-assets.ts', 'production', 'apps/server/dist/client'], cwd=src, env=env)
+
     # Our patches do not touch the native resource monitor: take it from upstream's checked release archives.
-    # A rerun in the same job (--job) replaces what the earlier run left there.
-    shutil.rmtree(official, ignore_errors=True)
-    official.mkdir(parents=True)
-    names = [f't3-{release_tag[1:]}-linux-x64.tar.gz', f't3-{release_tag[1:]}-win32-x64.zip']
-    run(['gh', 'release', 'download', release_tag, '-R', 'pingdotgg/t3code', '-D', official,
-         '-p', 'SHA256SUMS', *[a for n in names for a in ('-p', n)]], env=env)
-    sums = {line.split()[-1]: line.split()[0] for line in (official / 'SHA256SUMS').read_text().splitlines() if line.strip()}
-    run(['sh', '-c', ' && '.join(f'echo "{sums[n]}  {n}" | sha256sum -c -' for n in names)], cwd=official)
-    run(['tar', '-xzf', names[0], '-C', official], cwd=official)
-    run(['unzip', '-q', names[1], '-d', official], cwd=official)
-    archives = {}
-    for platform, key, ext in (('linux', 'linux-x64', 'tar.gz'), ('win', 'win32-x64', 'zip')):
-        monitor = official / f't3-{release_tag[1:]}-{key}/resource-monitor'
+    def download():
+        shutil.rmtree(official, ignore_errors=True)
+        official.mkdir(parents=True)
+        names = [f't3-{release_tag[1:]}-linux-x64.tar.gz', f't3-{release_tag[1:]}-win32-x64.zip']
+        run(['gh', 'release', 'download', release_tag, '-R', 'pingdotgg/t3code', '-D', official,
+             '-p', 'SHA256SUMS', *[a for n in names for a in ('-p', n)]], env=env, timeout=SLOW)
+        sums = {line.split()[-1]: line.split()[0] for line in (official / 'SHA256SUMS').read_text().splitlines() if line.strip()}
+        run(['sh', '-c', ' && '.join(f'echo "{sums[n]}  {n}" | sha256sum -c -' for n in names)], cwd=official)
+        run(['tar', '-xzf', names[0], '-C', official], cwd=official)
+        run(['unzip', '-q', names[1], '-d', official], cwd=official)
+
+    def pack(platform, monitor):
         # Each build-exe empties dist-exe, so pack each platform right after building it.
         run(['node', 'apps/server/scripts/cli.ts', 'build-exe', '--verbose',
-             *(['--target', 'win-x64'] if platform == 'win' else [])], cwd=src, env=env)
+             *(['--target', 'win-x64'] if platform == 'win' else [])], cwd=src, env=env, timeout=SLOW)
         run(['node', 'scripts/build-cli-archive.ts', '--platform', platform, '--arch', 'x64', '--version', ver,
-             '--resource-monitor-dir', monitor, '--output-dir', out], cwd=src, env=env)
-        archives[platform] = out / f't3-{ver}-{key}.{ext}'
-    run(['node', 'scripts/smoke-cli-archive.ts', '--archive', archives['linux'], '--expect-version', ver], cwd=src, env=env)
-    archives['desktop'] = desktop(src, job, env, ver, official / f't3-{release_tag[1:]}-win32-x64/resource-monitor', archives['linux'])
+             '--resource-monitor-dir', monitor, '--output-dir', out], cwd=src, env=env, timeout=SLOW)
+
+    steps('Building the server', server, src / 'apps/server/dist/client')
+    monitors = {key: official / f't3-{release_tag[1:]}-{key}/resource-monitor' for key in ('linux-x64', 'win32-x64')}
+    steps("Downloading upstream's archives", download, *monitors.values())
+    archives = {'linux': out / f't3-{ver}-linux-x64.tar.gz', 'win': out / f't3-{ver}-win32-x64.zip',
+                'desktop': out / f't3-{ver}-win32-x64-desktop.zip'}
+    steps('Building the Linux runtime', lambda: pack('linux', monitors['linux-x64']), archives['linux'])
+    steps('Building the Windows runtime', lambda: pack('win', monitors['win32-x64']), archives['win'])
+    steps('Starting the Linux archive', lambda: smoke(src, env, archives['linux'], ver))
+    steps('Building the Windows desktop app',
+          lambda: desktop(src, job, env, ver, monitors['win32-x64'], archives['linux'], archives['desktop']), archives['desktop'])
     return archives
 
 
-def desktop(src, job, env, ver, monitor, wsl_runtime):
+def smoke(src, env, archive, ver):
+    """Upstream's check of the packed archive, on a port of its own and with the time a busy computer needs:
+    upstream takes port 47700 when it looks free, so two builds can take it, and waits 30 seconds."""
+    text = (src / 'scripts/smoke-cli-archive.ts').read_text()
+    for theirs, ours in (('net.findAvailablePort(47700)', 'net.reserveLoopbackPort()'),
+                         ('Duration.seconds(30)', 'Duration.minutes(5)')):
+        if theirs not in text:
+            log(f"Upstream's archive check no longer has {theirs}; it runs with what it has now")
+        text = text.replace(theirs, ours)
+    script = src / 'scripts/smoke-cli-archive.weekly.ts'
+    script.write_text(text)
+    run(['node', script, '--archive', archive, '--expect-version', ver], cwd=src, env=env, timeout=SLOW)
+
+
+def desktop(src, job, env, ver, monitor, wsl_runtime, archive):
     """The Windows desktop app of the same commit, as an unpacked folder: `t3w release` swaps it in whole.
     Upstream cross-builds it on Linux too; its installer would add only registry entries we keep."""
     reuse = src / 'native/resource-monitor/target/x86_64-pc-windows-msvc/release'
     reuse.mkdir(parents=True, exist_ok=True)
     shutil.copy2(next(monitor.rglob('*.exe')), reuse)
-    run(['vp', 'run', '--filter', '@t3tools/desktop', 'build'], cwd=src, env=env)
+    run(['vp', 'run', '--filter', '@t3tools/desktop', 'build'], cwd=src, env=env, timeout=SLOW)
     run(['node', 'scripts/build-desktop-artifact.ts', '--platform', 'win', '--target', 'dir', '--arch', 'x64',
          '--build-version', ver, '--skip-build', '--wsl-runtime', wsl_runtime, '--output-dir', job / 'outputs/desktop'],
-        cwd=src, env={**env, 'T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR': 'true'}, timeout=3600)
-    archive = job / f'outputs/runtimes/t3-{ver}-win32-x64-desktop.zip'
+        cwd=src, env={**env, 'T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR': 'true'}, timeout=SLOW)
+    archive.unlink(missing_ok=True)  # zip would add to one that an earlier try left
     run(['zip', '-qr1', archive, '.'], cwd=job / 'outputs/desktop/win-unpacked')
     shutil.rmtree(job / 'outputs/desktop')
-    return archive
 
 
 def runtime_dir(archive, root, manifest):
@@ -422,51 +570,77 @@ def update(args, cfg, state, report):
     checkout = Path(os.path.expanduser(cfg['checkout']))
     git = lambda *a: run(['git', '-C', checkout, *a])
     remote, patch_remote = cfg.get('remote', 'upstream'), cfg['patchRemote']
-    git('fetch', '--quiet', '--tags', remote)
-    release_tag = run(['gh', 'api', f'repos/{cfg.get("repository", "pingdotgg/t3code")}/releases/latest', '--jq', '.tag_name'])
+    again = functools.partial(retry, report)
+    again("Fetching upstream's releases", lambda: git('fetch', '--quiet', '--tags', remote))
+    release_tag = again("Reading upstream's newest release", lambda: run(
+        ['gh', 'api', f'repos/{cfg.get("repository", "pingdotgg/t3code")}/releases/latest', '--jq', '.tag_name']))
     target_name = args.onto or release_tag
+    report['target'] = target_name
     target = git('rev-parse', f'{target_name}^{{commit}}')
-    parts = branches(git, patch_remote, cfg.get('series', ['patches/v*']))
+    parts = again('Reading our patches', lambda: branches(git, patch_remote, cfg.get('series', ['patches/v*'])))
     names = ', '.join(f"{p['branch']} ({p['head'][:10]} on {p['base']})" for p in parts)
-    report.update(target=target_name, targetCommit=target, series=[{k: p[k] for k in ('branch', 'base', 'head')} for p in parts])
+    report.update(targetCommit=target, series=[{k: p[k] for k in ('branch', 'base', 'head')} for p in parts])
     key = {'target': target, 'series': [p['head'] for p in parts]}
-    last = read(state / 'weekly.json') if (state / 'weekly.json').exists() else {}
+    passed_file, job_file = state / 'weekly.json', state / 'weekly-job.json'
+    last = read(passed_file) if passed_file.exists() else {}
     if args.quick and last.get('target') != target_name:
         raise Stop(f'--quick is for our own changes on {last.get("target")}, which passed in full; {target_name} needs a full run')
     if not args.force and key in last.get('passed', []):
-        log(f'Already passed: {names} on {target_name}. Nothing to do.')
+        log(f'Already passed: {names} on {target_name}.')
+        if last.get('published') is False:
+            report['job'] = last['job']
+            again('Publishing', lambda: publish(cfg, Path(last['job'])))
+            save(passed_file, {**last, 'published': True})
         return False
     for p in parts:
         if not args.onto and version(p['base']) > version(target_name):
             raise Stop(f"{p['branch']} is based on {p['base']}, newer than the newest stable release {target_name}")
-    if args.job:
-        job = Path(args.job)
-    else:
-        out = run(['workenv', 'job', '--session', str(uuid.uuid4()), '--cwd', checkout, '--format', 'json',
-                   '--name', 'T3 weekly upstream update', '--summary', 'One run of the weekly T3 upstream update.',
-                   '--description', 'Created by the t3-workflows weekly upstream update: the rebased patch series, its '
-                   'build, the Linux and Windows runtimes and the trial on a copy of real data. Nothing in it is '
-                   'needed after the run.', '--issue', 'none'])
+    # The job of a run that did not pass is taken again: it has the finished steps, or at least the packages.
+    job = Path(args.job or (read(job_file)['job'] if job_file.exists() else state / 'none'))
+    if not args.job and not (job / 'repo').exists():
+        create = ['workenv', 'job', '--session', str(uuid.uuid4()), '--cwd', checkout, '--format', 'json',
+                  '--name', 'T3 weekly upstream update', '--summary', 'One run of the weekly T3 upstream update.',
+                  '--description', 'Created by the t3-workflows weekly upstream update: the rebased patch series, its '
+                  'build, the Linux and Windows runtimes and the trial on a copy of real data. Nothing in it is '
+                  'needed after the run.', '--issue', 'none']
+        out = again('Creating the job', lambda: run(create))
         job = Path(json.loads(out[out.index('{'):])['root'])
     report['job'] = str(job)
+    save(job_file, {'job': str(job)})
     log(f'Job {job}: {names} onto {target_name} ({target[:10]})')
     # workenv gives each job a worktree of the checkout; a job without one gets its own.
     src = job / 'repo'
-    if src.exists():
-        run(['git', '-C', src, 'checkout', '--quiet', '--force', '--detach', target])
-        run(['git', '-C', src, 'clean', '-qfdx', '-e', 'node_modules'])
-    else:
-        git('worktree', 'add', '--detach', src, target)
-    try:
+    steps = Steps(job, key, report)
+
+    def patches():
+        if src.exists():
+            run(['git', '-C', src, 'rebase', '--quit'], check=False)  # one that an earlier try left unfinished
+            run(['git', '-C', src, 'checkout', '--quiet', '--force', '--detach', target])
+            run(['git', '-C', src, 'clean', '-qfdx', '-e', 'node_modules'])
+        else:
+            git('worktree', 'add', '--detach', src, target)
         rebase(src, parts, target, target_name, report)
+        report['commit'] = run(['git', '-C', src, 'rev-parse', 'HEAD'])
+
+    def finish():
+        steps.file.unlink()
+        job_file.unlink()
+
+    try:
+        steps('Applying our patches', patches, src)
+        # The commit alone decides what is built: undo whatever an earlier start or a person changed in the tree.
+        again('Resetting the tree', lambda: run(
+            ['git', '-C', src, 'checkout', '--quiet', '--force', '--detach', report['commit']]), src)
+        run(['git', '-C', src, 'clean', '-qfd'])
         # Peak need: the build (~6 GiB) and three copies of the compacted database for the trial. When the disk
         # is short, workenv moves older idle jobs to another computer, which can take an hour or more.
-        run(['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600)
+        steps('Making room on the disk', lambda: run(
+            ['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600))
         # Named after upstream's version and our commit: the runtime folder must differ from a stock
         # install of the same version and from last week's patches on it.
         # The upstream release this build is of: --onto a stable tag builds that release, with its own resource monitor.
         base_release = target_name if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag
-        ver = base_release[1:] + '+custom.' + run(['git', '-C', src, 'rev-parse', 'HEAD'])[:12]
+        ver = base_release[1:] + '+custom.' + report['commit'][:12]
         node = node26(None, job, required_node(src))
         env = clean_env()
         env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
@@ -477,9 +651,8 @@ def update(args, cfg, state, report):
                    # cached registry metadata, newer releases' peer ranges fail it for reasons unrelated to us.
                    pnpm_config_strict_peer_dependencies='false')
         (job / 'tmp').mkdir(exist_ok=True)
-        run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env)
-        commit = run(['git', '-C', src, 'rev-parse', 'HEAD'])
-        report['commit'] = commit
+        steps('Installing packages', lambda: run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env, timeout=SLOW),
+              src / 'node_modules')
         carry_over = None
         if cfg.get('carryOver'):  # "BRANCH:PATH" of the switch's preparation SQL on the patch remote
             branch, file = cfg['carryOver'].split(':', 1)
@@ -488,42 +661,48 @@ def update(args, cfg, state, report):
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
         if not args.quick:
             # The web tests run in a browser; upstream's CI installs it the same way.
-            run(['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=src, env=env)
-            check = ['vp', 'run', 'check:changed', target, '--compact']
-            try:
-                run(check, cwd=src, env=env, timeout=3600)
-            except Exception as error:  # on a busy computer browser tests can fail to load; a real fault fails twice
-                log(f'Checking once more: {str(error)[:200]}')
-                run(check, cwd=src, env=env, timeout=3600)
-        archives = build(src, job, env, ver, base_release)
-        manifest = {'name': 't3', 'version': ver, 'sourceCommit': commit, 'line': 'v2', 'protocol': 2,
+            steps('Installing the test browser', lambda: run(
+                ['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'],
+                cwd=src, env=env, timeout=SLOW))
+            steps("Running upstream's checks", lambda: check(src, job, env, target, report))
+        archives = build(steps, src, job, env, ver, base_release)
+        manifest = {'name': 't3', 'version': ver, 'sourceCommit': report['commit'], 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
         # A quick build must leave the database as it is; `t3w release` goes back when the ledger differs.
-        manifest['migrations'] = (ledger(Path.home() / '.t3/userdata/statev2.sqlite') if args.quick
-                                  else trial(job, runtimes['linux'], report, carry_over))
+        manifest['migrations'] = (ledger(Path.home() / '.t3/userdata/statev2.sqlite') if args.quick else steps(
+            'Trying the Linux runtime on a copy of the data', lambda: trial(job, runtimes['linux'], report, carry_over)))
         save(runtimes['linux'] / 'package.json', manifest)
         if not args.quick:
-            windows(cfg['windows'], archives['win'], ver, report, carry_over)
+            steps('Trying the Windows runtime on a copy of the data',
+                  lambda: windows(cfg['windows'], archives['win'], ver, report, carry_over))
         runtimes['win'] = job / 'outputs/win' / archives['win'].stem
         shutil.rmtree(job / 'outputs/win', ignore_errors=True)
         (runtimes['win']).mkdir(parents=True)
         save(runtimes['win'] / 'package.json', manifest)
         if args.quick:  # not recorded as passed: the next weekly run checks it in full
+            finish()
             log(f"Built without the full checks: {names} on {target_name} as {report['commit'][:12]}")
             return True
         first = parts[0]
         if not args.onto and first['versioned'] and first['base'] != target_name:
             pushed = first['branch'][:-len(first['base'])] + target_name
-            run(['git', '-C', src, 'push', patch_remote, f"{report['firstTip']}:refs/heads/{pushed}"])
+            again('Pushing the rebased patches', lambda: run(
+                ['git', '-C', src, 'push', patch_remote, f"{report['firstTip']}:refs/heads/{pushed}"]))
             report['pushed'] = pushed
         passed = [key]
         if report.get('pushed'):  # the pushed branch is next week's series; it holds exactly what passed
             passed.append({'target': target, 'series': [report['firstTip'], *[p['head'] for p in parts[1:]]]})
-        save(state / 'weekly.json', {**report, 'passed': passed, 'at': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
+        report.update(passed=passed, at=time.strftime('%Y-%m-%dT%H:%M:%S%z'))
+        if not args.onto:
+            report['published'] = False
+        save(passed_file, report)
+        finish()
+        (state / 'weekly-failed.json').unlink(missing_ok=True)
         log(f"Passed: {names} on {target_name} as {report['commit'][:12]}")
         if not args.onto:
-            publish(cfg, job)
+            again('Publishing', lambda: publish(cfg, job))
+            save(passed_file, {**report, 'published': True})
         return True
     finally:
         # Leave no rebase in progress; the job's own cleanup removes the worktree and builds.
@@ -558,15 +737,23 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             sys.exit('Another weekly update is running')
+        # So that a stopped run ends the step it is in, with everything that step started.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit('Stopped'))
         try:
             update(args, cfg, state, report)
         except Exception as error:
             message = str(error) if isinstance(error, Stop) else traceback.format_exc()
-            report['failure'] = message
-            save(state / 'weekly-failed.json', report)
-            print(message, file=sys.stderr, flush=True)
-            notify(f'T3 weekly update stopped ({report.get("target", "upstream")})',
-                   message + f'\nNothing was changed on any computer. Details: {state / "weekly-failed.json"}')
+            failed = state / 'weekly-failed.json'
+            last = read(failed) if failed.exists() else {}
+            # Whoever works on it starts the run again and again: tell once a day about the same release, not every time.
+            told = last.get('toldAt', 0) if last.get('target') == report.get('target') else 0
+            tell = time.time() - told > 86400
+            save(failed, {**report, 'failure': message, 'toldAt': time.time() if tell else told})
+            print(f'{message}\nDetails: {failed}. Started again for the same commits, the run goes on after the last '
+                  'finished step.', file=sys.stderr, flush=True)
+            if tell:
+                notify(f'T3 weekly update stopped ({report.get("target", "upstream")})',
+                       message + f'\nNothing was changed on any computer. Details: {failed}')
             sys.exit(1)
 
 

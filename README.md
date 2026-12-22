@@ -127,7 +127,7 @@ tag. `patches/v*` means the newest `patches/vX.Y.Z`, which is based on tag vX.Y.
 series may keep its own branch. The run replays every series onto the new tag one patch at a
 time, so a conflict names its patch and branch, and every conflicting patch is listed.
 
-It then runs upstream's `vp run check:changed <tag>` (lint, typecheck, knip and the tests beside
+It then runs upstream's `check:changed` against the tag (lint, typecheck, knip and the tests beside
 every changed file, so our patches' own tests run too) and builds the Linux and Windows runtimes
 with upstream's release scripts, with the resource monitor from upstream's checked release
 archives. The Linux runtime starts in the trial sandbox on a snapshot of this computer's
@@ -147,10 +147,19 @@ scripts and `kit` on `main` are edited there. `--publish JOB` publishes a `--qui
 installed and works. Nothing is installed on our computers until `--install`. The skill installs without asking only with `upstream.release: true`;
 otherwise it reports the build and waits for a yes.
 
-The first failure stops the run: nothing is pushed or installed. A critical desktop notification
-names the failing step, or each conflicting patch with its files, and
-`~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the details and the conflict
-diffs. A run whose series and release already passed does nothing. `t3w release weekly --force`
+A problem that can pass by itself is tried again after 1, 5 and 15 minutes: another process's Git lock, a
+dropped connection, a port in use, a step killed for lack of memory. A Git lock that no process has open is
+removed from the run's own worktree. Test files that fail are run once more, alone. `retries` and `secondTry` in
+`weekly.json` name everything that needed another try. Each build and check has 4 hours.
+
+Any other failure stops the run: nothing is pushed or installed.
+`~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the cause and the conflict diffs, and a critical
+desktop notification names the failing step, or each conflicting patch with its files, at most once a day for the
+same release. Start the same command again to go on: it takes the unfinished job again and, for the same commits,
+skips what finished there, down to each of upstream's checks (`outputs/steps.json`, and `outputs/checks` with the
+full output of every check). New commits start from the beginning, with the packages that job has.
+
+A run whose series and release already passed does nothing. `t3w release weekly --force`
 reruns it, and `--onto REF` tries another target without pushing. `--quick` only builds, in about
 5 minutes: for a small change of ours that was already tested and adds no migration, on the
 release that last passed in full. The next weekly run still checks it in full.

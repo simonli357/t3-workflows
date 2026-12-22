@@ -19,7 +19,8 @@ and the companion service is its `companion` branch.
 1. Pull `~/t3-workflows`. Compare upstream's newest stable release and the series
    heads with `~/.local/state/t3-workflows/upstream/weekly.json`.
 2. In the background, with its log in your job: `t3w release weekly`. It takes an
-   hour or more and changes nothing on any computer. "Already passed" means nothing
+   hour or more and changes nothing on any computer. After any stop, the same command
+   goes on after the last finished step. "Already passed" means nothing
    is new: compare the version each computer serves with the commit in
    `weekly.json`, and if they match, report "T3 is up to date" and stop.
 3. For a small change of our own between weekly updates (screens, texts), test what
@@ -35,7 +36,8 @@ and the companion service is its `companion` branch.
 ## 2. Fix what stops it
 
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` names the failing step, or
-every conflicting patch with its files.
+every conflicting patch with its files. Passing problems (a Git lock, a dropped connection, a
+port in use) were already tried 4 times over 21 minutes, so find what keeps them there.
 
 - **Conflict:** read upstream's change and the patch's own commit message, then port
   the patch to the new code. If upstream now does the same thing, drop the patch and
@@ -43,8 +45,9 @@ every conflicting patch with its files.
 - **Private things found:** the run names the commit and the word. Replace it with an invented value in the patch
   that adds it.
 - **Failed check or trial:** find the cause. Fix it in the patch that owns it, or in
-  `~/t3-workflows` if the script is wrong. A test that fails only under load is run
-  again with fewer workers, never skipped.
+  `~/t3-workflows` if the script is wrong. The full output of each check is in the job's
+  `outputs/checks`. A failed test already ran twice, the second time alone. Never skip one, and
+  report the ones that `secondTry` in `weekly.json` names.
 - Put ported patches on a new `patches/v<new>` branch; leave the old branch as it is.
   For the other series, push the old head as `<branch>-v<old>` before replacing it.
 - Run step 1 again until it passes. Never install a build that did not.
