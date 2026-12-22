@@ -139,8 +139,12 @@ names the SQL that prepares both copies the way the switch will; without it both
 each computer's V2 database against it. The Windows desktop app is built too. Each large copy first checks the
 free disk space.
 
-When everything passes, the first series, rebased, is pushed as `patches/v<new>`. Nothing is
-installed until `--install`. The skill installs without asking only with `upstream.release: true`;
+When everything passes, the first series, rebased, is pushed as `patches/v<new>`, and the build is
+published for other people's computers: a release on the patch remote, and on its `main` this package
+(without what `.gitattributes` keeps back) and the `companion` branch. The one command in the README
+there runs `t3w release setup`, which installs, updates, repairs or goes back. The README, the install
+scripts and `kit` on `main` are edited there. `--publish JOB` publishes a `--quick` build once it is
+installed and works. Nothing is installed on our computers until `--install`. The skill installs without asking only with `upstream.release: true`;
 otherwise it reports the build and waits for a yes.
 
 The first failure stops the run: nothing is pushed or installed. A critical desktop notification
