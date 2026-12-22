@@ -59,7 +59,7 @@ if (process.platform === "win32") {
   const target = path.join(bin,"t3w.cmd");
   const content = `@echo off\r\n"${process.execPath}" "${path.join(root,"bin","t3w.mjs")}" %*\r\n`;
   if(remove) unlinkSync(target);
-  else if(check) {if(!existsSync(target)||readFileSync(target,"utf8")!==content)throw new Error(`Missing or stale ${target}`);}
+  else if(check) {if(!existsSync(target)||readFileSync(target,"utf8").toLowerCase()!==content.toLowerCase())throw new Error(`Missing or stale ${target}`);}
   else {mkdirSync(bin,{recursive:true});writeFileSync(target,content);}
 } else {
   if(!check) chmodSync(path.join(root,"bin","t3w.mjs"),0o755);

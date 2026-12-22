@@ -45,7 +45,7 @@ export function findPeer(peers, nameOrId) {
 }
 
 const cliJson = async (args, { home = defaultHome(), cli = defaultCli() } = {}) =>
-  JSON.parse((await promisify(execFile)(cli, [...args, "--base-dir", home, "--json"], { encoding: "utf8", timeout: 30000 })).stdout.replace(/^[^{[]*(?=[{[])/s, ""));
+  JSON.parse((await promisify(execFile)(cli, [...args, "--base-dir", home, "--json"], { encoding: "utf8", timeout: 120000 })).stdout.replace(/^[^{[]*(?=[{[])/s, ""));
 
 /** The scopes a pairing code must carry for an access level; the same table the server checks (mcpClientScopes). */
 export const accessScopes = (access) => access === "read-only" ? ["orchestration:read"]
@@ -57,7 +57,7 @@ export const linkMatches = (link, nameOrId) => link.environmentId === nameOrId |
 
 /** Runs `use` with a connected client of this computer's own server. */
 async function withLocal(connection, use) {
-  const client = new T3Client({ timeout: 30, ...(connection.server ? { server: connection.server } : {}), ...(connection.home ? { home: connection.home } : {}), ...(connection.cli ? { cli: connection.cli } : {}) });
+  const client = new T3Client({ timeout: 120, ...(connection.server ? { server: connection.server } : {}), ...(connection.home ? { home: connection.home } : {}), ...(connection.cli ? { cli: connection.cli } : {}) });
   try { await client.connect(); return await use(client); }
   finally { await client.close(); }
 }
@@ -98,7 +98,7 @@ function remoteCommand(ssh, explicit) {
 
 function issueToken(label, ttl, { home = defaultHome(), cli = defaultCli() } = {}) {
   return JSON.parse(execFileSync(cli, ["auth", "session", "issue", "--base-dir", home, "--ttl", ttl, "--label", label, "--json"], {
-    encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "pipe"],
   })).token;
 }
 
