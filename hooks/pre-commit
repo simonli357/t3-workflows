@@ -1,0 +1,4 @@
+#!/bin/sh
+# core.hooksPath replaces a repository's own hooks, so run the one T3's checkout has.
+[ -f .vite-hooks/pre-commit ] && [ -d node_modules/.bin ] || exit 0
+PATH="$PWD/node_modules/.bin:$PATH" exec sh .vite-hooks/pre-commit

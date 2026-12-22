@@ -395,7 +395,7 @@ export function resolveGlobalInstructions(settingsFile, globalFile, { check = fa
 }
 
 /**
- * Syncs shared-settings.json's sharedInstructions and per-computer global-instructions.md into
+ * Syncs the shared folder's sharedInstructions and per-computer global-instructions.md into
  * a marked block in every provider/account instruction file, links/copies Antigravity profiles
  * for fork compatibility, and clears duplicate server-side instruction keys in T3 settings.json.
  */

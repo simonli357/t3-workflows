@@ -2,29 +2,38 @@
 
 Global Codex/Claude skill and CLI for fresh sessions, forked workers, and maintaining a custom T3 build. Requires Node 22+, Git, and authenticated T3/gh CLIs. Provider credentials stay in their existing homes.
 
-Clone this private repository into `~/t3-workflows`, create `~/.config/t3-workflows/config.json` from `profiles/config.example.json`, then run `node bin/install.mjs`. The installer links the whole skill directory into each configured account home and `~/.agents/skills`; it refuses to overwrite unrelated installations. On Windows it uses directory junctions and installs `~/.local/bin/t3w.cmd` (add that folder to user PATH). Start a new agent session to load the global skill.
+Clone this repository into `~/t3-workflows`, create `~/.config/t3-workflows/config.json` from `profiles/config.example.json`, then run `node bin/install.mjs`. The installer links the whole skill directory into each configured account home and `~/.agents/skills`; it refuses to overwrite unrelated installations. On Windows it uses directory junctions and installs `~/.local/bin/t3w.cmd` (add that folder to user PATH). Start a new agent session to load the global skill.
 
 ```sh
 t3w doctor
-t3w profile --project widget
+t3w profile --project shop
 t3w capacity
 t3w reports --hours 24
 t3w update [--all]
 ```
 
-`shared-settings.json` holds settings every install shares, including `sharedInstructions`. Per-computer global instructions live in `~/.config/t3-workflows/global-instructions.md` (override with `globalInstructionsFile` in `config.json`). `t3w update` (and `node bin/install.mjs`) combines both texts into a marked block (`<!-- BEGIN T3 MANAGED INSTRUCTIONS -->` ... `<!-- END T3 MANAGED INSTRUCTIONS -->`) in each account's own instruction file (Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Antigravity `~/.gemini/GEMINI.md`, Pi `~/.pi/agent/AGENTS.md`, DeepSeek Harness `~/.dsh/AGENTS.md`), leaving all other content in those files untouched so new sessions pick up changes live without restarting T3. It also links (POSIX) or manifest-copies (Windows) `~/.gemini/GEMINI.md` into existing Antigravity profiles under `~/.t3/userdata/providers/antigravity`, migrates any enabled fork-era `globalInstructions` from T3 `settings.json` into `global-instructions.md`, and clears fork `sharedInstructions`/`globalInstructions` from `settings.json` so fork sessions do not receive them twice. Any other keys in `shared-settings.json` are still set in T3 `settings.json`, missing `providerInstances` from `skills/t3-fork-session/references/accounts.json` are registered, and every account's `skillHome` is linked alongside `skillHomes` and `~/.agents/skills`; existing `providerInstances` and all other settings stay untouched. To add an account across all computers, add its entry to `skills/t3-fork-session/references/accounts.json`, commit and push, then run `t3w update --all` (which updates this computer and every linked T3 peer over SSH). Change shared instructions in `shared-settings.json` and per-computer instructions in `~/.config/t3-workflows/global-instructions.md`, not in T3 Settings.
+What fits only one person's computers stays out of this repository, in `~/.config/t3-workflows`: `config.json` for one computer, and the `shared` folder for all of them. `shared/settings.json` holds settings every install shares, including `sharedInstructions`; `shared/accounts.json` holds the accounts, as in `profiles/accounts.example.json`. Per-computer global instructions live in `~/.config/t3-workflows/global-instructions.md` (override with `globalInstructionsFile` in `config.json`). `t3w update` (and `node bin/install.mjs`) combines both texts into a marked block (`<!-- BEGIN T3 MANAGED INSTRUCTIONS -->` ... `<!-- END T3 MANAGED INSTRUCTIONS -->`) in each account's own instruction file (Claude Code `CLAUDE.md`, Codex `AGENTS.md`, Antigravity `~/.gemini/GEMINI.md`, Pi `~/.pi/agent/AGENTS.md`, DeepSeek Harness `~/.dsh/AGENTS.md`), leaving all other content in those files untouched so new sessions pick up changes live without restarting T3. It also links (POSIX) or manifest-copies (Windows) `~/.gemini/GEMINI.md` into existing Antigravity profiles under `~/.t3/userdata/providers/antigravity`, migrates any enabled fork-era `globalInstructions` from T3 `settings.json` into `global-instructions.md`, and clears fork `sharedInstructions`/`globalInstructions` from `settings.json` so fork sessions do not receive them twice. Any other keys in `shared/settings.json` are still set in T3 `settings.json`, missing `providerInstances` from `shared/accounts.json` are registered, and every account's `skillHome` is linked alongside `skillHomes` and `~/.agents/skills`; existing `providerInstances` and all other settings stay untouched. To add an account across all computers, add its entry to `shared/accounts.json` and run `t3w update --all`, which copies the `shared` folder to every linked T3 peer over SSH and updates them all. Change shared instructions in `shared/settings.json` and per-computer instructions in `~/.config/t3-workflows/global-instructions.md`, not in T3 Settings.
 
-`spawn` creates a standalone fresh session and `fork --source-thread UUID` forks one, with account aliases and model names from `references/accounts.json`. Inside T3, masters start and fork workers with the companion's `t3_start_allocated_assignment` and `t3_worker_spawn` instead.
+`spawn` creates a standalone fresh session and `fork --source-thread UUID` forks one, with account aliases from `shared/accounts.json` and model names from `references/models.json`. Inside T3, masters start and fork workers with the companion's `t3_start_allocated_assignment` and `t3_worker_spawn` instead.
 
 ```sh
 t3w spawn --project /path/to/repo --provider SL --model sol --name review_worker_sol --task-file /path/to/task.txt --wait completed
 ```
 
-Project resolution uses `--project` (profile name or path), then `T3_WORKFLOWS_PROJECT`, then the current primary Git checkout. It never infers a project from the installed skill location. Unknown projects use their own checkout. Profile names, paths, base prompts/names, account overrides and enabled accounts are configuration. Default account/model profiles live in the skill's `references/accounts.json`; project naming policy lives in the selected profile. There is no scripted account ranking.
+Project resolution uses `--project` (profile name or path), then `T3_WORKFLOWS_PROJECT`, then the current primary Git checkout. It never infers a project from the installed skill location. Unknown projects use their own checkout. Profile names, paths, base prompts/names, account overrides and enabled accounts are configuration. Accounts live in `shared/accounts.json` and models in the skill's `references/models.json`; project naming policy lives in the selected profile. There is no scripted account ranking.
 
 `T3_WORKFLOWS_CONFIG` overrides the config path. `skillHomes` lists account configuration roots. `enabledAccounts` can limit the aliases used on a machine; other accounts are not assumed installed. The connection settings accept explicit server/home/CLI overrides as before.
 
 Find and message sessions with the companion's `t3_session_find` and `t3_session_send`; move one with `t3_session_move`.
+
+## Private things
+
+These repositories are read by other people. `bin/check-private.mjs` refuses commits that add an email address or
+anything on the list in `~/.config/t3-workflows/shared/private-words.txt` (names of people, computers, networks,
+employers and customers, home paths), or that are not committed with GitHub's noreply address. `t3w release weekly`
+runs it on the patches, and git before every push: `include.path` in the global git configuration names a file that
+sets, for these remotes only, the identity and `core.hooksPath = ~/t3-workflows/hooks`. When it refuses, replace the
+value with an invented one in the commit that adds it.
 
 ## Release this computer
 
@@ -110,7 +119,7 @@ task in Windows Task Scheduler. Run `t3w update-clis` for a manual check.
 ## Weekly upstream update
 
 An agent does this with the [t3-weekly-update skill](skills/t3-weekly-update/SKILL.md): a T3
-scheduled task on studio starts it on Mondays at 10:00. It runs `t3w release weekly`, fixes what
+scheduled task on one computer starts it on Mondays at 10:00. It runs `t3w release weekly`, fixes what
 stops it, and installs the result. Each run takes the newest upstream
 stable release and our patch series: the branches on `upstream.patchRemote` (a private
 repository) listed in `upstream.series`, applied in that order, each based on an upstream stable

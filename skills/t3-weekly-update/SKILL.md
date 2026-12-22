@@ -1,6 +1,6 @@
 ---
 name: t3-weekly-update
-description: Update the user's T3 to the newest upstream release with our patches - run the weekly build, fix patch conflicts and failed checks, test it, install it on studio, laptop and minibox, and report. Use for the Monday scheduled run, or when asked to update T3, rebase the T3 patches, or install a T3 build that was held back.
+description: Update our T3 to the newest upstream release with our patches - run the weekly build, fix patch conflicts and failed checks, test it, install it on every computer, and report. Use for the Monday scheduled run, or when asked to update T3, rebase the T3 patches, or install a T3 build that was held back.
 ---
 
 # T3 weekly update
@@ -11,7 +11,7 @@ user a conflict or a failed check to fix.
 
 The script does the mechanical work; `~/t3-workflows/README.md`, "Weekly upstream
 update", explains what it checks. The patches are branches on
-`simonli357/t3-rebuild` (`upstream.series` in `~/.config/t3-workflows/config.json`),
+`upstream.patchRemote` (`upstream.series` in `~/.config/t3-workflows/config.json`),
 and the companion service is its `companion` branch.
 
 ## 1. Build and check
@@ -25,10 +25,10 @@ and the companion service is its `companion` branch.
 3. For a small change of our own between weekly updates (screens, texts), test what
    changed and run `t3w release weekly --quick`: it only builds, in about 5 minutes.
    The full run is for a new upstream release or a change to the server's data.
-4. If studio is short of memory or busy, run it on laptop instead, with
-   `T3_WORKFLOWS_CONFIG` pointing at a copy of studio's `config.json` in your job
+4. If this computer is short of memory or busy, run it on another Linux computer, with
+   `T3_WORKFLOWS_CONFIG` pointing at a copy of this computer's `config.json` in your job
    there and `VITEST_MAX_WORKERS=3 NODE_OPTIONS=--max-old-space-size=6144`. Copy the
-   job's `outputs/{runtimes,linux,win}` back to studio before installing.
+   job's `outputs/{runtimes,linux,win}` back here before installing.
 
 ## 2. Fix what stops it
 
@@ -38,6 +38,8 @@ every conflicting patch with its files.
 - **Conflict:** read upstream's change and the patch's own commit message, then port
   the patch to the new code. If upstream now does the same thing, drop the patch and
   say so in the report. Keep each patch a separate commit.
+- **Private things found:** the run names the commit and the word. Replace it with an invented value in the patch
+  that adds it.
 - **Failed check or trial:** find the cause. Fix it in the patch that owns it, or in
   `~/t3-workflows` if the script is wrong. A test that fails only under load is run
   again with fewer workers, never skipped.
@@ -63,11 +65,11 @@ background commands. Install each one when no other session there is running a t
 or a background task. If one is busy, do the others, then use `schedule_task` (type
 `once`, bound to this thread) to come back in an hour.
 
-1. laptop, then minibox:
-   `t3w release weekly --install JOB --computer laptop`
-2. studio last, because your own session runs there. Start it outside T3's service
+1. The other computers in `upstream.computers`, one after the other:
+   `t3w release weekly --install JOB --computer NAME`
+2. This computer last, because your own session runs there. Start it outside T3's service
    as your last action, then end the turn:
-   `systemd-run --user --collect --unit=t3-weekly-install --setenv=PATH="$PATH" -p StandardOutput=append:JOB/outputs/install.log -p StandardError=append:JOB/outputs/install.log ~/.local/bin/t3w release weekly --install JOB --computer studio`
+   `systemd-run --user --collect --unit=t3-weekly-install --setenv=PATH="$PATH" -p StandardOutput=append:JOB/outputs/install.log -p StandardError=append:JOB/outputs/install.log ~/.local/bin/t3w release weekly --install JOB --computer THIS_COMPUTER`
    Schedule a `once` task, bound to this thread, 15 minutes later to verify it.
 3. On each computer check the version served at
    `http://127.0.0.1:3773/.well-known/t3/environment`, and that

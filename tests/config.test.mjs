@@ -32,6 +32,7 @@ test('ambiguous configured project roots require an explicit selection',()=>{
 test('PowerShell UTF-8 configuration with BOM loads correctly',()=>{
  const dir=mkdtempSync(path.join(tmpdir(),'t3w-config-'));
  try{
+  mkdirSync(path.join(dir,'shared'));writeFileSync(path.join(dir,'shared','accounts.json'),JSON.stringify({accounts:{SL:{},ES:{}}}));
   const file=path.join(dir,'config.json');writeFileSync(file,'\ufeff'+JSON.stringify({enabledAccounts:['SL']}));
   const module=new URL('../skills/t3-fork-session/scripts/config.mjs',import.meta.url).href;
   const result=execFileSync(process.execPath,['--input-type=module','-e',`import {accounts} from ${JSON.stringify(module)}; console.log(JSON.stringify(Object.keys(accounts)));`],{encoding:'utf8',env:{...process.env,T3_WORKFLOWS_CONFIG:file}});

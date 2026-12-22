@@ -67,7 +67,7 @@ def ssh(host, command, **kwargs):
 
 
 def copy(files, target):
-    """scp to HOST:PATH. When the connection drops (studio's Wi-Fi does), a dead link fails within a minute and
+    """scp to HOST:PATH. When the connection drops (Wi-Fi does), a dead link fails within a minute and
     sftp goes on from where each file stopped, so a weak link still finishes a large build."""
     options = ['-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=15',
                '-o', 'ServerAliveCountMax=4']
@@ -177,6 +177,7 @@ def rebase(src, parts, target, target_name, report):
         raise Stop('\n'.join(f"Patch {c['patch']} ({c['branch']}) no longer applies to {target_name}. "
                              f"Conflicts in: {', '.join(c['files'])}" for c in conflicts))
     report['rebased'] = git('log', '--reverse', '--format=%h %s', f'{target}..HEAD').splitlines()
+    run(['node', HERE.parent / 'bin/check-private.mjs', src, f'{target}..HEAD'])
 
 
 def build(src, job, env, ver, release_tag):

@@ -5,14 +5,16 @@ import path from "node:path";
 
 export const configPath = process.env.T3_WORKFLOWS_CONFIG ?? path.join(homedir(), ".config", "t3-workflows", "config.json");
 export const settings = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf8").replace(/^\uFEFF/, "")) : {};
-const reference = (name) => new URL(`../references/${name}.json`, import.meta.url);
+/** Private settings that are the same on all of one person's computers; `t3w update --all` copies this folder. */
+export const sharedDir = path.join(path.dirname(configPath), "shared");
+const registry = path.join(sharedDir, "accounts.json");
 // Without a registry of several accounts there is one Claude and one Codex sign-in, which T3 has by itself.
-export const defaultAccounts = existsSync(reference("accounts")) ? JSON.parse(readFileSync(reference("accounts"), "utf8")).accounts : {
+export const defaultAccounts = existsSync(registry) ? JSON.parse(readFileSync(registry, "utf8")).accounts : {
   CLAUDE: { instanceId: "claudeAgent", driver: "claudeAgent", skillHome: "~/.claude", builtIn: true, models: ["opus", "sonnet", "fable"] },
   CODEX: { instanceId: "codex", driver: "codex", skillHome: "~/.codex", builtIn: true, models: ["sol", "astra"] },
 };
 export const accounts = Object.fromEntries(Object.entries({ ...defaultAccounts, ...settings.accounts }).filter(([key, value]) => value && (!settings.enabledAccounts || settings.enabledAccounts.includes(key))));
-export const models = { ...JSON.parse(readFileSync(reference("models"), "utf8")), ...settings.models };
+export const models = { ...JSON.parse(readFileSync(new URL("../references/models.json", import.meta.url), "utf8")), ...settings.models };
 export function resolveAccount(name, map = accounts) {
   if (!name) return undefined;
   const target = String(name).toLowerCase();

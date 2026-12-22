@@ -18,4 +18,4 @@ the tools accept any title.
 - Existing workers keep their titles unless reassigned to another task; never
   change a title on a retry.
 
-A project can have a page of its own prefixes beside this one.
+A project's own prefixes and rules are in its profile.

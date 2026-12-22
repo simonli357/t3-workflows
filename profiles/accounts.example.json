@@ -1,0 +1,158 @@
+{
+  "accounts": {
+    "XL": {
+      "instanceId": "claude_willa",
+      "driver": "claudeAgent",
+      "base": "xl_base",
+      "skillHome": "~/.claude-willa",
+      "providerConfig": {
+        "homePath": "~/.claude-willa"
+      },
+      "models": [
+        "opus",
+        "sonnet"
+      ]
+    },
+    "ES": {
+      "instanceId": "claude_eva",
+      "driver": "claudeAgent",
+      "base": "es_base",
+      "skillHome": "~/.claude-eva",
+      "providerConfig": {
+        "homePath": "~/.claude-eva"
+      },
+      "models": [
+        "opus",
+        "sonnet",
+        "fable"
+      ]
+    },
+    "BIZ": {
+      "instanceId": "claudeAgent",
+      "driver": "claudeAgent",
+      "base": "biz_base",
+      "skillHome": "~/.claude",
+      "providerConfig": {
+        "homePath": ""
+      },
+      "models": [
+        "opus",
+        "sonnet",
+        "fable"
+      ]
+    },
+    "XY": {
+      "instanceId": "claude_xander",
+      "driver": "claudeAgent",
+      "base": "xy_base",
+      "skillHome": "~/.claude-xander",
+      "providerConfig": {
+        "homePath": "~/.claude-xander"
+      },
+      "models": [
+        "opus",
+        "sonnet",
+        "fable"
+      ]
+    },
+    "AC": {
+      "instanceId": "claude_alberto",
+      "driver": "claudeAgent",
+      "base": "ac_base",
+      "skillHome": "~/.claude-alberto",
+      "providerConfig": {
+        "homePath": "~/.claude-alberto"
+      },
+      "models": [
+        "opus",
+        "sonnet",
+        "fable"
+      ]
+    },
+    "CJ": {
+      "instanceId": "claude_jude",
+      "driver": "claudeAgent",
+      "base": "cj_base",
+      "skillHome": "~/.claude-jude",
+      "providerConfig": {
+        "homePath": "~/.claude-jude"
+      },
+      "models": [
+        "opus",
+        "sonnet",
+        "fable"
+      ]
+    },
+    "AD": {
+      "instanceId": "codex_alberto",
+      "driver": "codex",
+      "base": "ad_base",
+      "skillHome": "~/.codex-alberto",
+      "providerConfig": {
+        "homePath": "~/.codex-alberto",
+        "shadowHomePath": ""
+      },
+      "models": [
+        "sol",
+        "astra"
+      ]
+    },
+    "SL": {
+      "instanceId": "codex",
+      "driver": "codex",
+      "base": "sl_base",
+      "skillHome": "~/.codex",
+      "providerConfig": {
+        "homePath": "~/.codex",
+        "shadowHomePath": ""
+      },
+      "models": [
+        "sol",
+        "astra"
+      ]
+    },
+    "DS": {
+      "instanceId": "deepseek_codex",
+      "driver": "codex",
+      "base": "ds_base",
+      "skillHome": "~/.codex",
+      "models": [
+        "flash"
+      ]
+    },
+    "AG": {
+      "instanceId": "antigravity",
+      "driver": "antigravity",
+      "displayName": "Antigravity",
+      "base": "ag_base",
+      "skillHome": "~/.gemini/config",
+      "providerConfig": {
+        "authMethod": "oauth-personal",
+        "apiKey": "",
+        "gcpProject": "",
+        "gcpLocation": "",
+        "binaryPath": "",
+        "customModels": []
+      },
+      "models": [
+        "neon",
+        "carbon",
+        "hydrogen",
+        "opus",
+        "sonnet"
+      ],
+      "modelOverrides": {
+        "opus": {
+          "slug": "claude-opus-5-5",
+          "option": "reasoningEffort",
+          "effort": "high"
+        },
+        "sonnet": {
+          "slug": "claude-sonnet-5-5",
+          "option": "reasoningEffort",
+          "effort": "high"
+        }
+      }
+    }
+  }
+}

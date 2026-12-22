@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { accounts, defaultAccounts, settings, configPath, expandPath } from "../skills/t3-fork-session/scripts/config.mjs";
+import { accounts, defaultAccounts, settings, sharedDir, configPath, expandPath } from "../skills/t3-fork-session/scripts/config.mjs";
 import { syncManagedInstructions } from "./instructions.mjs";
 import { applyAccountInstances, applySharedSettings } from "./shared-settings.mjs";
 const check = process.argv.includes("--check");
@@ -71,7 +71,7 @@ if (remove) {
 }
 const t3Home = process.env.T3CODE_HOME ?? settings.connection?.home ?? path.join(home, ".t3");
 const t3Settings = path.join(t3Home, "userdata", "settings.json");
-const sharedFile = path.join(root, "shared-settings.json");
+const sharedFile = path.join(sharedDir, "settings.json");
 const globalInstructionsFile = settings.globalInstructionsFile
   ? expandPath(settings.globalInstructionsFile)
   : path.join(path.dirname(configPath), "global-instructions.md");

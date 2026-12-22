@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git runs this before a push wherever core.hooksPath names this folder (README, "Private things").
+PATH="$PATH:$HOME/.local/bin" exec node "$(dirname "$0")/../bin/check-private.mjs"

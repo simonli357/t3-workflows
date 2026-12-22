@@ -21,7 +21,7 @@ test("shared settings replace non-instruction keys and leave sharedInstructions 
   assert.deepEqual(applySharedSettings(shared, settings), []);
   assert.deepEqual(applySharedSettings(shared, path.join(dir, "absent.json")), []);
 
-  // A shared-settings.json with only sharedInstructions writes nothing to T3 settings.json.
+  // A file with only sharedInstructions writes nothing to T3 settings.json.
   writeFileSync(shared, JSON.stringify({ sharedInstructions: "Shared rule." }));
   assert.deepEqual(applySharedSettings(shared, settings), []);
 });

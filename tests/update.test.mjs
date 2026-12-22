@@ -26,7 +26,7 @@ test("runRemoteUpdate retries POSIX ~/.local/bin/node on exit 127 and rejects un
     if (calls.length === 1) throw Object.assign(new Error("not found"), { code: 127, stderr: "node: not found" });
     return { stdout: "ok\n", stderr: "" };
   };
-  const result = await runRemoteUpdate({ label: "box", ssh: "box", command: null }, { exec });
+  const result = await runRemoteUpdate({ label: "box", ssh: "box", command: null }, { exec, shared: "/no/such/folder" });
   assert.equal(result.ok, true);
   assert.deepEqual(calls, ["node t3-workflows/bin/t3w.mjs update", "~/.local/bin/node t3-workflows/bin/t3w.mjs update"]);
   await assert.rejects(runRemoteUpdate({ label: "bad", ssh: "-oProxyCommand=bad" }, { exec }), /Invalid SSH alias/);

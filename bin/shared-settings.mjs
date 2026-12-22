@@ -11,7 +11,7 @@ const writeJsonAtomic = (file, value, originalText, suffix) => {
 const FILE_MANAGED_SHARED_KEYS = new Set(["sharedInstructions"]);
 
 /**
- * Sets every non-instruction key of the repository's shared settings in one T3 settings file and
+ * Sets every non-instruction key of the shared settings in one T3 settings file and
  * leaves the rest of that file alone. `sharedInstructions` is delivered to each provider's own
  * instruction file instead of T3 settings.json. Returns the keys that differed; with `check`
  * nothing is written.

@@ -1,10 +1,15 @@
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-const env={...process.env,T3_WORKFLOWS_CONFIG:path.join(tmpdir(),`t3w-test-${randomUUID()}.json`)};
+const root=fileURLToPath(new URL("..",import.meta.url)), config=path.join(tmpdir(),`t3w-test-${randomUUID()}`);
+mkdirSync(path.join(config,"shared"),{recursive:true});
+cpSync(path.join(root,"profiles","accounts.example.json"),path.join(config,"shared","accounts.json"));
+const env={...process.env,T3_WORKFLOWS_CONFIG:path.join(config,"config.json")};
 delete env.T3_WORKFLOWS_PROJECT;
-const result=spawnSync(process.execPath,["--test","tests/*.test.mjs"],{cwd:fileURLToPath(new URL("..",import.meta.url)),env,stdio:"inherit"});
+const result=spawnSync(process.execPath,["--test","tests/*.test.mjs"],{cwd:root,env,stdio:"inherit"});
+rmSync(config,{recursive:true,force:true});
 if(result.error)throw result.error;
 process.exitCode=result.status??1;

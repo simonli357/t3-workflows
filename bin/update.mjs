@@ -4,7 +4,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { settings } from "../skills/t3-fork-session/scripts/config.mjs";
+import { settings, sharedDir } from "../skills/t3-fork-session/scripts/config.mjs";
 import { T3Client } from "../skills/t3-fork-session/scripts/fork-session.mjs";
 import { readPeers } from "../skills/t3-fork-session/scripts/peers.mjs";
 
@@ -63,8 +63,10 @@ async function discoverPeers() {
   }
 }
 
-export async function runRemoteUpdate(host, { exec = execFileAsync, timeout = 600_000 } = {}) {
+export async function runRemoteUpdate(host, { exec = execFileAsync, timeout = 600_000, shared = sharedDir } = {}) {
   if (!SAFE_SSH.test(host.ssh ?? "")) throw new Error(`Invalid SSH alias for ${host.label}: ${host.ssh}`);
+  // The private settings all of this person's computers share travel beside the repository, never in it.
+  if (existsSync(shared)) await exec("scp", ["-rq", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", shared, `${host.ssh}:.config/t3-workflows/`], { encoding: "utf8", timeout, windowsHide: true });
   const invoke = (command) => exec("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host.ssh, command], {
     encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
   });
@@ -120,7 +122,7 @@ export async function runUpdate({
 if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("t3w update [--all | --only NAME]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), syncs shared and per-computer global instructions into each provider's instruction file, applies non-instruction shared-settings.json keys, and registers missing T3 providerInstances. --all applies the same update on every linked computer over SSH.");
+    console.log("t3w update [--all | --only NAME]\nPulls pushed t3-workflows commits, runs checks, links skill homes (including every account's skillHome), syncs shared and per-computer global instructions into each provider's instruction file, applies the other shared settings, and registers missing T3 providerInstances. --all copies this computer's ~/.config/t3-workflows/shared to every linked computer and applies the same update there over SSH.");
   } else if (args.includes("--only")) {
     runHooks(settings, "update", args);
   } else {
