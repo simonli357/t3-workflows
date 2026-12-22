@@ -67,7 +67,7 @@ class FakeClient {
 
 test("all account/model choices fix effort and retain only compatible inherited options", () => {
   const data = fixture();
-  const cases = [["XL", "opus", "claude_willa", "xhigh"], ["XL", "sonnet", "claude_willa", "max"], ["ES", "opus", "claude_eva", "xhigh"], ["ES", "sonnet", "claude_eva", "max"], ["BIZ", "opus", "claudeAgent", "xhigh"], ["BIZ", "sonnet", "claudeAgent", "max"], ["XY", "opus", "claude_xander", "xhigh"], ["XY", "sonnet", "claude_xander", "max"], ["AC", "opus", "claude_alberto", "xhigh"], ["AC", "sonnet", "claude_alberto", "max"], ["AD", "sol", "codex_alberto", "max"], ["AD", "astra", "codex_alberto", "high"], ["SL", "sol", "codex", "max"], ["SL", "astra", "codex", "high"], ["DS", "flash", "deepseek_codex", "max"]];
+  const cases = [["XL", "opus", "claude_willa", "xhigh"], ["XL", "sonnet", "claude_willa", "max"], ["ES", "opus", "claude_eva", "xhigh"], ["ES", "sonnet", "claude_eva", "max"], ["BIZ", "opus", "claudeAgent", "xhigh"], ["BIZ", "sonnet", "claudeAgent", "max"], ["XY", "opus", "claude_xander", "xhigh"], ["XY", "sonnet", "claude_xander", "max"], ["AC", "opus", "claude_alberto", "xhigh"], ["AC", "sonnet", "claude_alberto", "max"], ["CJ", "opus", "claude_jude", "xhigh"], ["CJ", "sonnet", "claude_jude", "max"], ["AD", "sol", "codex_alberto", "max"], ["AD", "astra", "codex_alberto", "high"], ["SL", "sol", "codex", "max"], ["SL", "astra", "codex", "high"], ["DS", "flash", "deepseek_codex", "max"]];
   for (const [provider, model, instanceId, effort] of cases) {
     const plan = planFork(data.shell, data.config, { ...data.input, provider, model });
     assert.equal(plan.modelSelection.instanceId, instanceId);

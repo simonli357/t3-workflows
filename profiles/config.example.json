@@ -9,7 +9,8 @@
     "~/.claude-eva",
     "~/.claude-willa",
     "~/.claude-alberto",
-    "~/.claude-xander"
+    "~/.claude-xander",
+    "~/.claude-jude"
   ],
   "projects": {
     "widget": {
@@ -25,6 +26,7 @@
         "BIZ": "biz_base",
         "XY": "xy_base",
         "AC": "ac_base",
+        "CJ": "cj_base",
         "AD": "ad_base",
         "SL": "sl_base",
         "DS": "ds_base"
