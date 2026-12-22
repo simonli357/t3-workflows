@@ -9,7 +9,9 @@ for the changed areas, which include our patches' tests; builds the Linux and Wi
 with the patched web client the way upstream's release does; starts the Linux runtime in the
 trial sandbox on a copy of this computer's data and the Windows runtime on the Windows computer
 on a copy of its data. A failure stops the run, changes nothing on any computer and notifies.
-When everything passes it pushes the rebased first series as patches/v<new>. Installing is a second
+When everything passes it pushes the rebased first series as patches/v<new> and publishes the build:
+a release on the same repository and its `main`, from which install.sh and install.ps1 there set up
+other people's computers (`--publish JOB` does only that, for a --quick build). Installing is a second
 step: `--install JOB --computer NAME` releases the checked build in that run's job on one computer.
 The t3-weekly-update skill runs both.
 """
@@ -365,12 +367,60 @@ def release(cfg, archives, runtimes, dry_run, report):
         report['release'].append(name)
 
 
+def owner_of(cfg):
+    """The patch repository, its GitHub account, and the address that account commits with."""
+    repository = re.search(r'([^/:]+/[^/]+?)(?:\.git)?$', cfg['patchRemote']).group(1)
+    owner = repository.split('/')[0]
+    return repository, owner, f'{owner}@users.noreply.github.com'
+
+
+def publish(cfg, job):
+    """The build in this job becomes the newest release; `main` gets today's companion and this package."""
+    repository, owner, address = owner_of(cfg)
+    out, main, files = job / 'outputs', job / 'main', job / 'outputs/publish'
+    linux = next((out / 'linux').iterdir())
+    ver = read(linux / 'package.json')['version']
+    for folder in (main, files):
+        shutil.rmtree(folder, ignore_errors=True)
+    files.mkdir()
+    for name, end in (('t3-linux-x64.tar.gz', 'linux-x64.tar.gz'), ('t3-windows-x64.zip', 'win32-x64.zip'),
+                      ('t3-windows-x64-desktop.zip', 'win32-x64-desktop.zip')):
+        os.link(out / f'runtimes/t3-{ver}-{end}', files / name)
+    shutil.copyfile(linux / 'package.json', files / 'package.json')
+    run(['sh', '-c', 'sha256sum * > ../sums && mv ../sums SHA256SUMS'], cwd=files)
+    git = lambda *a, **k: run(['git', '-C', main, '-c', f'user.name={owner}', '-c', f'user.email={address}', *a], **k)
+    run(['git', 'clone', '--quiet', '--depth=1', '--branch=main', cfg['patchRemote'], main])
+    git('fetch', '--quiet', '--depth=1', 'origin', 'companion')
+    git('rm', '-rq', '--ignore-unmatch', 'companion', 'workflows')
+    run(['sh', '-c', 'git -C "$1" archive FETCH_HEAD companion ":!*.test.mjs" ":!*.md" | tar -xC "$1" && '
+         'git -C "$2" archive --prefix=workflows/ HEAD | tar -xC "$1"', '-', main, HERE.parent])
+    git('add', '-A')
+    # upstream.private in this computer's config: what must never leave it, such as names of computers and people.
+    if words := '|'.join(cfg.get('private', [])):
+        if found := git('grep', '--cached', '-inE', words, check=False):
+            raise Stop('Not published: `main` would name private things:\n' + found[:1500])
+        if found := run(['sh', '-c', '{ tar -xzOf t3-linux-x64.tar.gz; unzip -p t3-windows-x64.zip; unzip -p t3-windows-x64-desktop.zip;'
+                         ' cat package.json; } | grep -aoiE ".{0,40}($1)" | head -20', '-', words], cwd=files):
+            raise Stop('Not published: the build names private things:\n' + found[:1500])
+    if git('status', '--porcelain'):
+        git('commit', '--quiet', '-m', f'chore: companion and t3w for T3 {ver}')
+        git('push', '--quiet', 'origin', 'HEAD:main')
+    token = subprocess.run(['gh', 'auth', 'token', '--user', owner], capture_output=True, text=True, check=True).stdout.strip()
+    tag = 't3-' + ver.replace('+', '-')
+    if tag not in run(['gh', 'release', 'list', '-R', repository], env={**os.environ, 'GH_TOKEN': token}).split():
+        run(['gh', 'release', 'create', tag, *sorted(files.iterdir()), '-R', repository, '--target', 'main', '--latest',
+             '--title', f'T3 {ver}', '--notes', 'Install or update with the command in the README.'],
+            env={**os.environ, 'GH_TOKEN': token}, timeout=7200)
+    log(f'Published {ver} on {repository}')
+
+
 def notify(title, message):
     sent = subprocess.run(['notify-send', '--urgency=critical', '--app-name=T3 weekly update', title, message[:900]])
     log(f'notify-send exit {sent.returncode}: {title}')
 
 
 def update(args, cfg, state, report):
+    _, os.environ['GIT_COMMITTER_NAME'], os.environ['GIT_COMMITTER_EMAIL'] = owner_of(cfg)  # of the rebased patches
     checkout = Path(os.path.expanduser(cfg['checkout']))
     git = lambda *a: run(['git', '-C', checkout, *a])
     remote, patch_remote = cfg.get('remote', 'upstream'), cfg['patchRemote']
@@ -474,6 +524,8 @@ def update(args, cfg, state, report):
             passed.append({'target': target, 'series': [report['firstTip'], *[p['head'] for p in parts[1:]]]})
         save(state / 'weekly.json', {**report, 'passed': passed, 'at': time.strftime('%Y-%m-%dT%H:%M:%S%z')})
         log(f"Passed: {names} on {target_name} as {report['commit'][:12]}")
+        if not args.onto:
+            publish(cfg, job)
         return True
     finally:
         # Leave no rebase in progress; the job's own cleanup removes the worktree and builds.
@@ -489,14 +541,15 @@ def main():
                    help='Only build: for our own small, already tested change on the release that last passed in full')
     p.add_argument('--install', type=Path, metavar='JOB', help='Release the checked build in this job instead of building')
     p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
+    p.add_argument('--publish', type=Path, metavar='JOB', help='Only publish the build in this job for other people')
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
     cfg = read(CONFIG)['upstream']
-    if args.install:
-        if not args.computer:
+    if args.install or args.publish:
+        if args.install and not args.computer:
             p.error('--install needs --computer NAME')
         try:
-            return install(cfg, args.install, args.computer, args.dry_run)
+            return publish(cfg, args.publish) if args.publish else install(cfg, args.install, args.computer, args.dry_run)
         except Stop as error:
             sys.exit(str(error))
     state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
