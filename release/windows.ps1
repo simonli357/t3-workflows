@@ -11,7 +11,9 @@ if ($Action -eq 'interactive') {
 if ($Action -like '*shortcuts') {
     $shell = New-Object -ComObject WScript.Shell
     foreach ($folder in 'Programs', 'Desktop') {
-        $link = Join-Path ([Environment]::GetFolderPath($folder)) 'T3 Code.lnk'
+        $place = [Environment]::GetFolderPath($folder)
+        if (!$place) { continue }  # Windows gives no path for a folder that does not exist
+        $link = Join-Path $place 'T3 Code.lnk'
         if ($Action -eq 'no-shortcuts') { Remove-Item -LiteralPath $link -ErrorAction SilentlyContinue; continue }
         $shortcut = $shell.CreateShortcut($link)
         $shortcut.TargetPath = $Executable
