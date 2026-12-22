@@ -211,9 +211,19 @@ def carry_over(userdata, sql):
         db.execute('PRAGMA auto_vacuum=INCREMENTAL')
         db.execute('VACUUM INTO ?', (str(v2),))
     os.chmod(v2, 0o600)
-    with closing(sqlite3.connect(v2)) as db:
-        # sqlite3 shell commands such as .bail are not SQL; executescript stops at the first error anyway.
-        db.executescript(''.join(line for line in sql.splitlines(True) if not line.lstrip().startswith('.')))
+    with closing(sqlite3.connect(v2, isolation_level=None)) as db:
+        statement = ''
+        for line in sql.splitlines(True):
+            if statement or not line.lstrip().startswith('.'):  # .bail and the like are for the sqlite3 shell
+                statement += line
+            if sqlite3.complete_statement(statement):
+                try:
+                    db.execute(statement)
+                except sqlite3.OperationalError as error:
+                    # An older fork, or stock V1, lacks some of the tables and columns this removes.
+                    if 'no such' not in str(error):
+                        raise
+                statement = ''
 
 
 def check_claim(home, marker=True):
@@ -621,8 +631,9 @@ class Linux:
         unit = run(['systemctl', '--user', 'show', self.unit, '-p', 'Environment', '-p', 'ExecStart'], capture=True)
         if str(self.home) not in unit:
             raise RuntimeError(self.unit + ' does not select this T3 home')
-        if not self.link.is_symlink():
-            raise RuntimeError('Existing t3 launcher must be a symlink')
+        # A link from an earlier release, or the script upstream's installer writes.
+        if not self.link.is_symlink() and str(self.home / 'runtime/versions') not in self.link.read_text():
+            raise RuntimeError(f'{self.link} is not the t3 command of this T3 home')
         self.unit_file = Path(run(['systemctl', '--user', 'show', self.unit, '-p', 'FragmentPath', '--value'], capture=True))
         if self.unit_file != Path.home() / '.config/systemd/user' / self.unit:
             raise RuntimeError('Unexpected service unit location')
@@ -775,9 +786,12 @@ def controller_for(args, home, job):
 
 
 def installed_version(args, home):
+    """None when no T3 is installed as the desktop app (Windows) or the service (Linux)."""
     if WINDOWS and not args.isolated:
-        return json.loads(read_file(Path(args.desktop).parent / 'resources/server.asar', 'package.json'))['version']
-    return read(home / 'runtime/service-state.json')['activeVersion']
+        server = Path(args.desktop).parent / 'resources/server.asar'
+        return json.loads(read_file(server, 'package.json'))['version'] if server.exists() else None
+    state = home / 'runtime/service-state.json'
+    return read(state)['activeVersion'] if state.exists() else None
 
 
 def schema_moved(db, before):
@@ -938,6 +952,12 @@ def finish_interrupted(args, home, job, marker):
     return {'status': 'healthy', 'health': result}
 
 
+def default_desktop():
+    """The installed Windows app. Its name says Alpha, Beta or Nightly; an upgrade keeps the name it finds."""
+    folder = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Programs/t3code'
+    return str(next(folder.glob('T3 Code*.exe'), folder / 'T3 Code (Alpha).exe'))
+
+
 def default_repo():
     conventional = Path.home() / 't3code-custom'
     config = Path.home() / '.config/workenv/windows-jobs.json'
@@ -972,7 +992,7 @@ def parser():
                    help='Allow the V2 build to replace changed native sidecars in the staging copy')
     p.add_argument('--prebuilt-runtime', help='V2: unpacked runtime the weekly update built and checked')
     p.add_argument('--desktop-build', help='V2 on Windows: unpacked desktop app of the same build')
-    p.add_argument('--desktop', default=str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'Programs/t3code/T3 Code (Alpha).exe'))
+    p.add_argument('--desktop', default=default_desktop())
     p.add_argument('--dry-run', action='store_true', help='Print real-host steps; no build/install/restart')
     p.add_argument('--isolated', action='store_true', help='Use only an existing copied home under --job; stop owned test process on exit')
     p.add_argument('--runner', action='store_true', help=argparse.SUPPRESS)

@@ -8,6 +8,18 @@ if ($Action -eq 'interactive') {
     }
     exit 0
 }
+if ($Action -like '*shortcuts') {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($folder in 'Programs', 'Desktop') {
+        $link = Join-Path ([Environment]::GetFolderPath($folder)) 'T3 Code.lnk'
+        if ($Action -eq 'no-shortcuts') { Remove-Item -LiteralPath $link -ErrorAction SilentlyContinue; continue }
+        $shortcut = $shell.CreateShortcut($link)
+        $shortcut.TargetPath = $Executable
+        $shortcut.WorkingDirectory = Split-Path $Executable
+        $shortcut.Save()
+    }
+    exit 0
+}
 function DesktopProcesses {
     $name = [WildcardPattern]::Escape([IO.Path]::GetFileNameWithoutExtension($Executable))
     # Windows can keep listing a process that has exited, when the kernel does not let go of it.

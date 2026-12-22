@@ -66,7 +66,7 @@ class SwitchoverTests(unittest.TestCase):
                                                     '--port', '49000', '--growth-gib', '0'])
         self.args.isolated = False
         Server.runs = 'fork'
-        for target, value in [('controller', lambda *a: Server()), ('unit_environment', lambda unit: ''),
+        for target, value in [('controller', lambda *a, **k: Server()), ('unit_environment', lambda unit: ''),
                               ('descriptor', lambda port: {'serverVersion': Server.runs}),
                               ('health', lambda *a: {'answeredSeconds': 1})]:
             patcher = patch.object(switchover, target, value)
@@ -114,6 +114,39 @@ class SwitchoverTests(unittest.TestCase):
             db.execute('CREATE TABLE newer(value)')
         with self.assertRaisesRegex(RuntimeError, 'changed since the switch'):
             switchover.rollback(self.args, self.home, self.job)
+
+    def test_a_fresh_computer_gets_the_build_and_has_nothing_to_go_back_to(self):
+        for name in ('state.sqlite', 'statev2.sqlite'):
+            (self.home / 'userdata' / name).unlink()
+        (self.home / 'runtime/service-state.json').unlink()
+        Server.runs = None
+        with patch.object(Server, 'start', lambda self, runtime: setattr(Server, 'runs', Path(runtime).name)):
+            switchover.switch(self.args, self.home, self.job)
+        self.assertEqual((Server.runs, self.phases()), ('v2', ['before-start', 'after-start']))
+        with self.assertRaisesRegex(RuntimeError, 'not switched'):
+            switchover.rollback(self.args, self.home, self.job)
+
+    def test_chats_of_a_t3_that_was_never_installed_come_along_and_go_back(self):
+        (self.home / 'userdata/statev2.sqlite').unlink()
+        (self.home / 'runtime/service-state.json').unlink()
+        Server.runs = None
+        switchover.switch(self.args, self.home, self.job)
+        self.assertEqual((Server.runs, self.ledger('statev2.sqlite')), ('v2', [1]))
+        switchover.rollback(self.args, self.home, self.job)
+        self.assertEqual((Server.runs, self.settings(), self.ledger('state.sqlite')), (None, {'mine': 1}, [1, 55]))
+        self.assertFalse((self.home / 'userdata/statev2.sqlite').exists())
+
+    def test_the_official_v2_database_is_never_replaced(self):
+        release.save(self.home / 'runtime/service-state.json', {'protocol': 3, 'activeVersion': '0.1.15'})
+        with self.assertRaisesRegex(RuntimeError, 'already uses the new database'):
+            switchover.switch(self.args, self.home, self.job)
+        self.assertEqual((self.home / 'userdata/statev2.sqlite').read_bytes(), b'from October')
+
+    def test_an_older_fork_without_some_tables_is_prepared_too(self):
+        (self.home / 'userdata/statev2.sqlite').unlink()
+        release.carry_over(self.home / 'userdata', '.bail on\nDROP TABLE never_there;\nALTER TABLE effect_sql_migrations DROP COLUMN gone;\n'
+                           '-- a comment; with a semicolon\nDELETE FROM effect_sql_migrations WHERE migration_id >= 55;')
+        self.assertEqual(self.ledger('statev2.sqlite'), [1])
 
     def test_a_service_that_names_its_host_keeps_it(self):
         with patch.object(switchover, 'unit_environment', lambda unit: 'T3CODE_HOST=0.0.0.0'):

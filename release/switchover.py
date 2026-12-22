@@ -4,6 +4,8 @@
   t3w release switchover --job JOB --runtime DIR [--desktop-build DIR] --kit DIR
   t3w release switchover --job JOB --rollback
 
+On a computer without T3 it installs the build; `t3w release setup` runs it there.
+
 The fork's state.sqlite is only ever read: upstream works on a copy of it, statev2.sqlite. Going back
 restarts the fork's runtime, which stays on disk, on its own database.
 
@@ -19,6 +21,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -56,7 +59,55 @@ def kit(record, phase):
              *(['--rehearsal'] if record['rehearsal'] else [])], timeout=1800)
 
 
-def controller(args, home, job):
+class FirstService(release.Linux):
+    """No T3 service here yet: the build's own installer makes it and the t3 command."""
+    unit_text = None
+
+    def t3(self, *command):
+        run([self.runtime / 't3', *command], env=clean_env())
+
+    def inspect(self):
+        self.runtime = self.home / 'runtime/versions' / read(self.home / 'runtime/service-state.json')['activeVersion']
+
+    def start(self, runtime):
+        self.runtime = runtime
+        self.t3('install')
+        self.t3('service', 'install', '--base-dir', self.home)
+
+    def stop(self):
+        if (UNITS / self.unit).exists():
+            self.t3('service', 'uninstall', '--base-dir', self.home)
+
+
+class FirstDesktop(release.Windows):
+    """No T3 app here yet: the unpacked build becomes the installed folder, with shortcuts."""
+    previous = None
+
+    def prepare(self, built, desktop=None):
+        self.prepared = self.home / 'runtime' / ('desktop-' + built['version'])
+        if not self.prepared.exists():
+            shutil.copytree(desktop, self.prepared)
+        self.executable = self.executable.with_name(next(self.prepared.glob('T3 Code*.exe')).name)
+        return self.prepared
+
+    def start(self, build):
+        self.executable.parent.parent.mkdir(parents=True, exist_ok=True)
+        if self.executable.parent.exists():  # what an uninstaller left behind
+            self.executable.parent.rename(self.home / 'runtime' / time.strftime('desktop-leftover-%Y%m%d-%H%M%S'))
+        build.rename(self.executable.parent)
+        self.ps('shortcuts')
+        self.launch()
+
+    def stop(self):
+        super().stop()
+        if self.executable.exists():
+            self.ps('no-shortcuts')
+            self.executable.parent.rename(self.home / 'runtime' / time.strftime('desktop-removed-%Y%m%d-%H%M%S'))
+
+
+def controller(args, home, job, first=False):
+    if first:
+        return FirstDesktop(home, job, args.port, args.desktop, args.close_seconds) if WINDOWS else FirstService(home, job, args.port)
     if WINDOWS:
         it = release.Windows(home, job, args.port, args.desktop, args.close_seconds)
         if args.rehearsal:
@@ -217,6 +268,24 @@ def wait_import(home, seconds, alive):
         time.sleep(5)
 
 
+def on_v1(home, installed):
+    """Whether the chats in use are the old state.sqlite. A computer on V1 can have a leftover statev2.sqlite."""
+    old, new = home / 'userdata/state.sqlite', home / 'userdata/statev2.sqlite'
+    if not old.exists() or not new.exists():
+        return old.exists()
+    if installed:
+        return not re.match(r'0\.[1-9]|[1-9]', installed)  # V2 came with 0.1
+    changed = lambda db: max(file.stat().st_mtime for file in db.parent.glob(db.name + '*'))
+    return changed(old) > changed(new)
+
+
+def answering(port):
+    try:
+        return descriptor(port).get('serverVersion')
+    except release.PROBE_ERRORS:
+        return None
+
+
 def go_back(it, record, args):
     """Start the fork again on its untouched database."""
     home = Path(record['home'])
@@ -230,6 +299,10 @@ def go_back(it, record, args):
     if fingerprint(db) != record['v1']:
         raise RuntimeError('The fork\'s database changed since the switch; the server is stopped. Inspect ' + str(db))
     restore_files(home, Path(record['kept']))
+    # What was written since the switch stays in this file; the next switch imports afresh.
+    kept = set_aside(home, 'rollback-' + time.strftime('%Y%m%d-%H%M%S'))
+    if record['previousVersion'] is None:  # it was not installed, so only its user knows how to start it
+        return {'newDataKeptIn': kept}
     protect(home, record['previousVersion'], False)
     if WINDOWS:
         previous = Path(record['previousDesktop'])
@@ -246,7 +319,7 @@ def go_back(it, record, args):
     result = health(args.port, record['previousVersion'], args.health_seconds, args.stall_ms, {}, it.alive,
                     args.ready_seconds)
     return {'downSeconds': round(time.monotonic() - started - args.health_seconds - release.STARTUP_SETTLE_SECONDS, 1),
-            'health': result}
+            'health': result, 'newDataKeptIn': kept}
 
 
 def switch(args, home, job):
@@ -259,18 +332,21 @@ def switch(args, home, job):
         raise RuntimeError('This computer is already switched: ' + str(record_file))
     if WINDOWS and not args.desktop_build:
         raise RuntimeError('--desktop-build must name the unpacked desktop app of the same build')
-    need = live_bytes(db)
+    previous = release.installed_version(args, home)
+    old = on_v1(home, previous)
+    if previous and not old:
+        raise RuntimeError(f'{previous} already uses the new database; update it with t3w release --line v2')
+    need = live_bytes(db) if old else 0
     if free_bytes(home) < need + args.growth_gib * GIB:
         raise RuntimeError(f'The V2 copy needs {need / GIB + args.growth_gib:.1f} GiB beside {db}; '
                            f'{free_bytes(home) / GIB:.1f} GiB is free. No server was stopped.')
-    it = controller(args, home, job)
-    if WINDOWS:
-        release.ensure_running(it, args.port, args.ready_seconds)  # the app may be closed
-    it.inspect()
-    previous_state = None if WINDOWS else read(home / 'runtime/service-state.json')
-    previous = release.installed_version(args, home)
-    if descriptor(args.port).get('serverVersion') != previous:
-        raise RuntimeError('The running version is not the installed one; finish that release first')
+    it = controller(args, home, job, first=previous is None)
+    running = answering(args.port)  # None: it may be closed
+    if running not in (None, previous):
+        raise RuntimeError(f'T3 {running} is running, but {previous or "no T3"} is installed; close it first')
+    if previous and (running or not WINDOWS):
+        it.inspect()
+    previous_state = None if WINDOWS or not previous else read(home / 'runtime/service-state.json')
     # Everything that can be done while the old server still works, is.
     target = home / 'runtime/versions' / version
     if not target.exists():
@@ -298,19 +374,23 @@ def switch(args, home, job):
     try:
         it.stop()
         step('stop')
-        record['v1'] = fingerprint(db)
-        record['setAside'] = set_aside(home, stamp)
-        keep_files(home, Path(record['kept']))
-        save(record_file, record)
+        if old:
+            record['v1'] = fingerprint(db)
+            record['setAside'] = set_aside(home, stamp)
+            keep_files(home, Path(record['kept']))
+            save(record_file, record)
         kit(record, 'before-start')
         step('before-start')
-        carry_over(home / 'userdata', (Path(args.kit) / 'prepare-v2.sql').read_text(encoding='utf-8'))
-        step('copy')
-        protect(home, previous, True)
+        if old:
+            carry_over(home / 'userdata', (Path(args.kit) / 'prepare-v2.sql').read_text(encoding='utf-8'))
+            step('copy')
+        if previous:
+            protect(home, previous, True)
         if WINDOWS:
-            first_start(home / 'runtime/versions' / version, home, args.port, version, args, job / 'first-start.log')
-            step('first-start')
-        else:
+            if old:
+                first_start(home / 'runtime/versions' / version, home, args.port, version, args, job / 'first-start.log')
+                step('first-start')
+        elif previous:
             keep_local(home, it.unit)
             save(home / 'runtime/service-state.json', {'protocol': 3, 'activeVersion': version})
         it.start(target)
@@ -321,23 +401,27 @@ def switch(args, home, job):
         clock[0] = time.monotonic()
         kit(record, 'after-start')
         step('after-start')
-        record['import'] = wait_import(home, args.import_seconds, it.alive)
-        step('import')
-        if fingerprint(db) != record['v1']:
-            raise RuntimeError('The fork\'s database changed during the switch')
+        if old:
+            record['import'] = wait_import(home, args.import_seconds, it.alive)
+            step('import')
+            if fingerprint(db) != record['v1']:
+                raise RuntimeError('The fork\'s database changed during the switch')
     except Exception as error:
+        if not old:
+            raise  # nothing to go back to: the new version stays, and running the setup again repairs it
         print(f'Switch failed: {error}. Going back to {previous}.', flush=True)
         if 'v1' in record and Path(record['kept']).exists():
             go_back(it, record, args)
             record['rolledBackAt'] = time.strftime('%Y-%m-%dT%H:%M:%S%z')
             save(record_file, record)
-        else:
+        elif previous:
             it.launch()
-        raise RuntimeError(f'Switch failed; {previous} is running again: {error}') from error
+        raise RuntimeError(f'Switch failed; {f"{previous} is running again" if previous else "the old T3 is as it was"}: {error}') from error
     record.update(steps=steps, health=result, switchedAt=time.strftime('%Y-%m-%dT%H:%M:%S%z'),
                   totalSeconds=round(time.monotonic() - stopped, 1))
-    save(record_file, record)
-    print(json.dumps({k: record[k] for k in ('version', 'previousVersion', 'downSeconds', 'steps', 'import', 'setAside')}
+    if old:
+        save(record_file, record)
+    print(json.dumps({k: record.get(k) for k in ('version', 'previousVersion', 'downSeconds', 'steps', 'import', 'setAside')}
                      | {'status': 'switched'}, indent=2), flush=True)
 
 
@@ -346,12 +430,10 @@ def rollback(args, home, job):
     record = read(file) if file.exists() else {}
     if 'kept' not in record or record.get('rolledBackAt'):
         raise RuntimeError('This computer is not switched; nothing to go back from')
-    it = controller(args, home, job)
+    it = controller(args, home, job, first=record['previousVersion'] is None)
     if not WINDOWS:
         it.inspect()
     result = go_back(it, record, args)
-    # What was written since the switch stays in this file; the next switch imports afresh.
-    result['newDataKeptIn'] = set_aside(home, 'rollback-' + time.strftime('%Y%m%d-%H%M%S'))
     record.update(rolledBackAt=time.strftime('%Y-%m-%dT%H:%M:%S%z'), rollback=result)
     save(file, record)
     print(json.dumps({'status': 'rolled back', 'version': record['previousVersion'], **result}, indent=2), flush=True)
