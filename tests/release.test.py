@@ -125,10 +125,24 @@ class ReleaseTests(unittest.TestCase):
         refused = release.urllib.error.URLError(ConnectionRefusedError(111, 'Connection refused'))
         with patch.object(release, 'WINDOWS', False), patch.object(release, 'descriptor', side_effect=refused):
             with patch.object(release, 'run', return_value='failed'):
-                self.assertEqual(release.running_version(args, state), 'selected')
+                self.assertEqual(release.running_version(args, state, None), 'selected')
             with patch.object(release, 'run', return_value='activating'):
                 with self.assertRaises(release.urllib.error.URLError):
-                    release.running_version(args, state)
+                    release.running_version(args, state, None)
+
+    def test_closed_desktop_is_updated_and_one_that_hangs_is_not(self):
+        args = type('Args', (), {'isolated': False, 'port': 9000, 'home': self.root, 'desktop': 'T3.exe'})()
+        refused = release.urllib.error.URLError(ConnectionRefusedError(111, 'Connection refused'))
+        desktop = release.Windows(self.root, self.root, 9000, 'T3.exe')
+        with patch.object(release, 'WINDOWS', True), patch.object(release, 'descriptor', side_effect=refused), \
+                patch.object(release, 'installed_version', return_value='installed'), \
+                patch.object(desktop, 'ps') as ps, patch.object(desktop, 'running', return_value=False) as running:
+            self.assertEqual(release.running_version(args, None, desktop), 'installed')
+            desktop.inspect()
+            ps.assert_called_once_with('interactive')
+            running.return_value = True
+            with self.assertRaisesRegex(RuntimeError, 'does not answer'):
+                release.running_version(args, None, desktop)
 
     def test_wrong_version_fails_by_name_and_event_loop_stalls_are_only_reported(self):
         with patch.object(release, 'descriptor', return_value={'serverVersion': 'wrong'}):

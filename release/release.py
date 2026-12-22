@@ -447,15 +447,18 @@ def descriptor(port, timeout=5):
         return json.load(response)
 
 
-def running_version(args, previous_state):
+def running_version(args, previous_state, controller):
     if args.isolated:
         return previous_state['activeVersion']
     try:
         return descriptor(args.port)['serverVersion']
     except urllib.error.URLError:
-        # A crashed Linux service is when a fix is needed most: trust the launcher's
-        # selection, but only while systemd confirms the service is not running.
-        if WINDOWS or previous_state is None:
+        # A closed or crashed T3 is when a fix is needed most: trust what is installed, but only while none of it runs.
+        if WINDOWS:
+            if controller.running():
+                raise RuntimeError('T3 is open but does not answer. Close it, or restart the computer')
+            return installed_version(args, args.home)
+        if previous_state is None:
             raise
         state = run(['systemctl', '--user', 'show', 't3code.service', '-p', 'ActiveState', '--value'], capture=True)
         if state not in ('failed', 'inactive'):
@@ -696,7 +699,13 @@ class Windows:
         return subprocess.run([str(a) for a in command], timeout=timeout).returncode
 
     def inspect(self):
-        self.ps('interactive'); self.ps('inspect')
+        self.ps('interactive')
+        try:
+            descriptor(self.port)
+        except urllib.error.URLError:
+            if not self.running():
+                return  # closed: there is no process to identify
+        self.ps('inspect')
 
     def prepare(self, built, desktop=None):
         if desktop:
@@ -840,11 +849,11 @@ def activate(args, built, job, rehearsal):
     previous_state = read(state) if state.exists() else None
     if previous_state is not None and (previous_state.get('protocol') != 3 or previous_state.get('update')):
         raise RuntimeError('Launcher protocol differs or a launcher update is pending')
-    previous_version = running_version(args, previous_state)
+    controller = controller_for(args, home, job)
+    previous_version = running_version(args, previous_state, controller)
     if previous_state is not None and previous_state['activeVersion'] != previous_version:
         raise RuntimeError('Running version differs from launcher selection; finish the existing release first')
     previous = home / 'runtime/versions' / previous_version
-    controller = controller_for(args, home, job)
     if not args.isolated:
         controller.inspect()
     staged = target = home / 'runtime/versions' / built['version']
