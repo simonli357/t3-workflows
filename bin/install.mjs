@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { runHooks } from "./hooks.mjs";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { accounts, defaultAccounts, settings, configPath, expandPath } from "../
 import { syncManagedInstructions } from "./instructions.mjs";
 import { applyAccountInstances, applySharedSettings } from "./shared-settings.mjs";
 const check = process.argv.includes("--check");
+const remove = process.argv.includes("--remove");
 if (check) {
   runHooks(settings, "doctor", process.argv.slice(2));
   if (process.argv.includes("--only")) process.exit(0);
@@ -20,6 +21,15 @@ const targets = [...new Set([path.join(home,".agents","skills"), ...[...configur
 function link(target, source, directory = true) {
   let info;
   try { info = lstatSync(target); } catch (error) { if(error.code!=="ENOENT") throw error; }
+  if (remove) {
+    if (info?.isSymbolicLink() && existsSync(target) && realpathSync(target) === realpathSync(source)) unlinkSync(target);
+    return;
+  }
+  // Another checkout of this package, such as an older one: this one takes over.
+  if (info?.isSymbolicLink() && !check && /[\\/]t3-workflows[\\/](skills|bin)[\\/][^\\/]+[\\/]?$/.test(readlinkSync(target)) && !(existsSync(target) && realpathSync(target) === realpathSync(source))) {
+    unlinkSync(target);
+    info = undefined;
+  }
   if (info) {
     if (!info.isSymbolicLink()) throw new Error(`Refusing to overwrite unmanaged installation ${target}. Migrate it explicitly.`);
     if (existsSync(target) && realpathSync(target) === realpathSync(source)) return;
@@ -33,10 +43,11 @@ function link(target, source, directory = true) {
 for (const target of targets) {
   const dest = path.join(target,"t3-fork-session");
   link(dest,path.join(root,"skills","t3-fork-session"));
+  if(remove) {link(path.join(target,"report-progress"),path.join(root,"skills","report-progress"));continue;}
   for(const name of ["SKILL.md","scripts/config.mjs","scripts/fork-session.mjs","scripts/report-stats.mjs"])
     if(!readFileSync(path.join(dest,name),"utf8").trim()) throw new Error(`Empty installed file: ${dest}/${name}`);
   console.log(`${check ? "Verified" : "Installed"} ${dest}`);
-  for(const name of ["report-progress","t3-weekly-update"]) {
+  for(const name of ["report-progress","t3-weekly-update"].filter((name)=>existsSync(path.join(root,"skills",name)))) {
     const skill = path.join(target,name);
     link(skill,path.join(root,"skills",name));
     if(!readFileSync(path.join(skill,"SKILL.md"),"utf8").trim()) throw new Error(`Empty installed file: ${skill}/SKILL.md`);
@@ -47,11 +58,16 @@ const bin = path.join(home,".local","bin");
 if (process.platform === "win32") {
   const target = path.join(bin,"t3w.cmd");
   const content = `@echo off\r\n"${process.execPath}" "${path.join(root,"bin","t3w.mjs")}" %*\r\n`;
-  if(check) {if(!existsSync(target)||readFileSync(target,"utf8")!==content)throw new Error(`Missing or stale ${target}`);}
+  if(remove) unlinkSync(target);
+  else if(check) {if(!existsSync(target)||readFileSync(target,"utf8")!==content)throw new Error(`Missing or stale ${target}`);}
   else {mkdirSync(bin,{recursive:true});writeFileSync(target,content);}
 } else {
   if(!check) chmodSync(path.join(root,"bin","t3w.mjs"),0o755);
   link(path.join(bin,"t3w"),path.join(root,"bin","t3w.mjs"),false);
+}
+if (remove) {
+  console.log("Removed the global skills and t3w.");
+  process.exit(0);
 }
 const t3Home = process.env.T3CODE_HOME ?? settings.connection?.home ?? path.join(home, ".t3");
 const t3Settings = path.join(t3Home, "userdata", "settings.json");

@@ -38,7 +38,7 @@ allocation chose.
 
    The server picks account, model and effort. Pin one only when the
    user named it for this worker. A choice the user gave for several workers
-   ("use XY from now on") ends 24 hours after he gave it: then stop pinning,
+   ("use HOME from now on") ends 24 hours after he gave it: then stop pinning,
    see [selection-policy.md](references/selection-policy.md). A fork keeps its
    source's account and model.
 3. **Computer.** Do not choose one. Omit `environmentId` and give your own
@@ -101,7 +101,7 @@ are no prepared bases.
   "title": "c344_camera_sol",
   "prompt": "complete assignment text",
   "sourceThreadId": "idle-source-thread-id",
-  "environment": "minibox"
+  "environment": "desktop"
 }
 ```
 
@@ -114,21 +114,21 @@ worker ID; do not hide it by starting another session or changing account or mod
 
 ## Limits and preferences
 
-A worker limit the user gives you ("at most 3 workers", "1 on BIZ") is yours
+A worker limit the user gives you ("at most 3 workers", "1 on TEAM") is yours
 alone: T3 does not store it. Remember it and keep to it.
 
 A standing preference is set once with `t3_allocation_policy`, never per start.
 Its reply leaves out learned costs and the account list; `detail: true` adds them.
 
-| The user says            | Input                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| "prefer ES, then XL"     | `accountOrder: ["ES", "XL"]`                                                                                  |
-| "stop AD workers at 90%" | `setCaps: [{account: "AD", weeklyPercent: 90, fiveHourPercent: null, stopWorkers: true, stopMasters: false}]` |
+| The user says | Input |
+| --- | --- |
+| "prefer WORK, then SPARE" | `accountOrder: ["WORK", "SPARE"]` |
+| "stop CODEX workers at 90%" | `setCaps: [{account: "CODEX", weeklyPercent: 90, fiveHourPercent: null, stopWorkers: true, stopMasters: false}]` |
 
 The account furthest behind its daily goal (`setGoals`; on its Fable limit, its
-Fable goal `setFableGoals`) wins; between close ones, the order decides. A pinned account over its goal still starts. "Never XL"
+Fable goal `setFableGoals`) wins; between close ones, the order decides. A pinned account over its goal still starts. "Never SPARE"
 is `workersOffAccounts`, the whole list of accounts workers may not use (each account's Workers
-switch): read the policy and add XL.
+switch): read the policy and add SPARE.
 
 ## Send a correction
 

@@ -9,7 +9,7 @@ same account unless you name another account of the same provider.
    with `t3_project_list` and its `environmentId`.
 2. Call `t3_session_move` with `environmentId` (and `projectId` when needed).
    Omit `threadId` to move this session; give it to move a worker you manage.
-   Add `providerInstanceId` (for example `claude_eva`) to continue on that
+   Add `providerInstanceId` (for example `claude_work`) to continue on that
    account of the same provider there.
    After moving yourself, end your turn: a running session moves when its turn
    ends, and a message sent before then keeps it here.

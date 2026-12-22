@@ -17,7 +17,7 @@ const FILE_MANAGED_SHARED_KEYS = new Set(["sharedInstructions"]);
  * nothing is written.
  */
 export function applySharedSettings(sharedFile, settingsFile, { check = false } = {}) {
-  if (!existsSync(settingsFile)) return [];
+  if (!existsSync(settingsFile) || !existsSync(sharedFile)) return [];
   const shared = readJson(sharedFile);
   const settingsEntries = Object.entries(shared).filter(([key]) => !FILE_MANAGED_SHARED_KEYS.has(key));
   if (!settingsEntries.length) return [];
@@ -44,7 +44,7 @@ export function applyAccountInstances(accounts, settingsFile, { check = false, e
   const next = { ...existing };
   const added = [];
   for (const [alias, account] of Object.entries(accounts ?? {})) {
-    if (!account?.instanceId || !account.driver || Object.hasOwn(next, account.instanceId)) continue;
+    if (!account?.instanceId || !account.driver || account.builtIn || Object.hasOwn(next, account.instanceId)) continue;
     const config = {};
     for (const [key, value] of Object.entries(account.providerConfig ?? {})) {
       config[key] = typeof value === "string" && (value === "~" || value.startsWith("~/")) ? expand(value) : structuredClone(value);

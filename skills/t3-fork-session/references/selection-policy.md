@@ -18,7 +18,7 @@ Preserve every pin on retries.
 ## A pin ends after 24 hours
 
 A pin is for the worker the user named. When he gives a choice for more than
-one worker ("change the ES workers to XY Fable", "use BIZ from now on", "only
+one worker ("change the WORK workers to HOME Fable", "use TEAM from now on", "only
 Opus"), it covers the workers he named and new starts for at most 24 hours from
 his message. This holds for account, model, effort and computer.
 
@@ -73,10 +73,10 @@ whole list), the ladder, the fallback, table entries (`showTable` returns one) a
 limited worker waits before changing model. Change it only when the user asks.
 
 Fable mode is per Claude account: `fableAccounts` is the whole list of accounts
-always in it, by alias or instance ID (`["XY"]` for only XY, `["XL", "BIZ"]` for
-XL and BIZ, `[]` for none). A worker on one of them runs Fable low, medium or
+always in it, by alias or instance ID (`["HOME"]` for only HOME, `["SPARE", "TEAM"]` for
+SPARE and TEAM, `[]` for none). A worker on one of them runs Fable low, medium or
 high, only those stand in, and the account is out while its Fable limit is used
-up. A Fable goal (`setFableGoals: [{account: "BIZ", percentPerDay: 14}]`, percent
+up. A Fable goal (`setFableGoals: [{account: "TEAM", percentPerDay: 14}]`, percent
 of the Fable limit a day; `clearFableGoals` removes it) also puts an account in
 Fable mode for an unpinned worker when it would end the job at or behind that
 line on Fable and Fable fits there; ahead of it, the account runs the table's

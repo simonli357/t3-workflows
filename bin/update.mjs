@@ -101,7 +101,8 @@ export async function runUpdate({
     if (Number(ahead.stdout.trim()) > 0) throw new Error("Push local commits before running t3w update --all.");
   }
   run("git", ["pull", "--ff-only"], root);
-  run(process.execPath, [fileURLToPath(new URL("./run-checks.mjs", import.meta.url))], root);
+  const checks = fileURLToPath(new URL("./run-checks.mjs", import.meta.url));
+  if (existsSync(checks)) run(process.execPath, [checks], root);
   run(process.execPath, [fileURLToPath(new URL("./install.mjs", import.meta.url))], root);
   runHooks(config, "update", []);
   if (!all) return [];

@@ -1,0 +1,47 @@
+{
+  "sol": {
+    "slug": "gpt-6.2-sol",
+    "option": "reasoningEffort",
+    "effort": "max"
+  },
+  "astra": {
+    "slug": "gpt-6.3-astra",
+    "option": "reasoningEffort",
+    "effort": "high"
+  },
+  "opus": {
+    "slug": "claude-opus-5-6",
+    "option": "effort",
+    "effort": "xhigh"
+  },
+  "sonnet": {
+    "slug": "claude-sonnet-5-6",
+    "option": "effort",
+    "effort": "max"
+  },
+  "fable": {
+    "slug": "claude-fable-5-2",
+    "option": "effort",
+    "effort": "high"
+  },
+  "flash": {
+    "slug": "deepseek-flash",
+    "option": "reasoningEffort",
+    "effort": "max"
+  },
+  "neon": {
+    "slug": "gemini-4-neon",
+    "option": "reasoningEffort",
+    "effort": "xhigh"
+  },
+  "carbon": {
+    "slug": "gemini-4-carbon",
+    "option": "reasoningEffort",
+    "effort": "high"
+  },
+  "hydrogen": {
+    "slug": "gemini-4-hydrogen",
+    "option": "reasoningEffort",
+    "effort": "xhigh"
+  }
+}

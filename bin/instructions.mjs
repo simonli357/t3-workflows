@@ -55,13 +55,12 @@ export function combineInstructions(sharedText, globalText) {
 }
 
 /** What every session is told about where it runs, as the fork's server once sent with each turn. */
-export function hostFacts(host = hostname()) {
+export function hostFacts(host = hostname(), workenv = path.join(homedir(), ".local", "bin", process.platform === "win32" ? "workenv.cmd" : "workenv")) {
   return `T3 host runtime facts (separate from global instructions): ${JSON.stringify({ host })}. ` +
-    "Your session workspace is your working directory. When it is inside a workenv job (the nearest folder above it " +
+    "Your session workspace is your working directory." + (existsSync(workenv) ? " When it is inside a workenv job (the nearest folder above it " +
     "that holds .workenv.json), that job's tmp, build, cache, downloads, outputs and evidence folders are the defaults " +
-    "for what you generate.";
+    "for what you generate." : "");
 }
-
 /**
  * Replaces or inserts the marked T3 block in one instruction file while preserving every byte
  * outside the markers. Returns null when no file exists and body is empty.
@@ -422,7 +421,9 @@ export function syncManagedInstructions({
     globalFile,
     { check },
   );
-  const body = [combineInstructions(sharedText, globalText), hostFacts(host)].filter(Boolean).join("\n\n");
+  const instructions = combineInstructions(sharedText, globalText);
+  // With no instructions to deliver, the files stay the user's own.
+  const body = instructions && `${instructions}\n\n${hostFacts(host)}`;
   const t3Settings = readJsonOptional(settingsFile);
   const targets = resolveInstructionTargets({
     home,

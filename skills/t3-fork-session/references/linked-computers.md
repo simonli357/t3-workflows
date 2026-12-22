@@ -1,7 +1,7 @@
 # Linked computers
 
 `t3_environment_links` (or `t3w peer list`) shows the linked computers, for
-example `studio` and `minibox`.
+example `laptop` and `desktop`.
 
 - **Find:** `t3_session_find` searches this computer and every linked computer
   in one call (current, settled and archived sessions across every project);
@@ -41,5 +41,5 @@ SSH and links both directions (stock alone: `t3 pair` there, then `t3 environmen
 link URL --pairing-code CODE --access full-access` here, and the reverse). A link
 grants full control of the other T3 server: after removing one, revoke this
 computer's session there under Settings → Sharing & access. Join the companions
-from studio first so it stays the allocation coordinator; `t3w doctor --only
+from the computer that should be the allocation coordinator; `t3w doctor --only
 companion` checks their links.

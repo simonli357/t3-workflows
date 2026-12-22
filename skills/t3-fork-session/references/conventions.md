@@ -18,4 +18,4 @@ the tools accept any title.
 - Existing workers keep their titles unless reassigned to another task; never
   change a title on a retry.
 
-The Widget profile's prefixes are in [widget.md](widget.md).
+A project can have a page of its own prefixes beside this one.
