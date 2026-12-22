@@ -56,7 +56,7 @@ test("a push is refused for a private word, an email or a personal identity, and
     commit("fine\n");
     refused(/note\.md: secretbox/);
     git("reset", "-q", "--hard", "HEAD~1");
-    commit("fine\n");
+    commit("fine, with patches/effect@4.0.1.patch\n");
     assert.equal(push().status, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

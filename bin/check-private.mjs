@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { sharedDir } from "../skills/t3-fork-session/scripts/config.mjs";
 
-const EMAIL = /[\w.+-]+@(?:[\w-]+\.)+[a-z]{2,}/gi;
+const EMAIL = /[\w.+-]+@(?:[a-z][\w-]*\.)+[a-z]{2,}/gi; // not name@1.2.3.patch
 const PUBLIC_EMAIL = /^(?:git|noreply)@|@users\.noreply\.github\.com$|[@.](?:example|test|invalid)(?:\.\w+)?$/i;
 
 export function readWords(file = path.join(sharedDir, "private-words.txt")) {
@@ -21,9 +21,9 @@ export function readWords(file = path.join(sharedDir, "private-words.txt")) {
   return new RegExp(words.map((word) => `(?:${word})`).join("|"), "i");
 }
 
-/** What is private in one line of text, or undefined. */
-export function findPrivate(line, words) {
-  return line.match(words)?.[0] ?? line.match(EMAIL)?.find((address) => !PUBLIC_EMAIL.test(address));
+/** What is private in one line of text, or undefined. A lock file may name the authors of packages. */
+export function findPrivate(line, words, file = "") {
+  return line.match(words)?.[0] ?? (/\block\b/.test(file) ? undefined : line.match(EMAIL)?.find((address) => !PUBLIC_EMAIL.test(address)));
 }
 
 /** Checks the identity, message, file names and added lines of each commit `git log` selects. */
@@ -36,7 +36,7 @@ export function checkCommits(repository, selection, words) {
   for (let i = 1; i + 4 < parts.length; i += 5) {
     const [commit, author, committer, message, diff] = parts.slice(i, i + 5);
     const add = (where, line) => {
-      const hit = findPrivate(line, words);
+      const hit = findPrivate(line, words, where);
       if (hit) found.push(`${commit} ${where}: ${hit}`);
     };
     // Someone else's patch keeps its author; whoever commits it here uses GitHub's noreply address.
