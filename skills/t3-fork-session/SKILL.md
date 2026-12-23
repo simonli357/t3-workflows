@@ -5,15 +5,44 @@ description: Create fresh T3 sessions, fork conversations, or move native sessio
 
 # T3 Sessions and Workers
 
+## Worker or subagent
+
+A master delegates in two ways and chooses per task: a worker, or its own native
+subagent (Claude's `Agent`, Codex's `spawn_agent`). The rule is "Worker or
+subagent" in the global instructions. This is what it rests on:
+
+| | Worker | Native subagent |
+| --- | --- | --- |
+| Runs on | the computer, account and model the allocation picks | your computer and account; Claude and Codex let you name another of their own models |
+| Its result | reaches you when your turn ends; only a blocker or note comes sooner | reaches your running turn |
+| The user | sees it in the sidebar, opens it and writes to it | opens it from your thread and can only read it |
+| T3 restarts | goes on by itself | stops; T3 tells you, and you resume it with `SendMessage` to its ID (Claude) |
+| Your handoff or renewal | goes to your successor | stays with the old session |
+| Usage limit | moves to another account or waits | stops with you |
+| Computers short of room | the start is refused | starts, and its commands use the same full computer |
+
+Using a subagent:
+
+- Its prompt is all it knows: give the goal, the files, the limits and the form of
+  the answer. Do not hand it your conversation (`fork`, or Codex's
+  `fork_turns: "all"`) unless the task needs it; that loads your whole context again.
+- Past 5 minutes start it in the background (`run_in_background: true`; Codex always
+  does) and go on; its result comes to you. T3's own text prefers `delegate_task`
+  for that, which is refused here.
+- It works in your job folder. Give one that edits files its own folder or worktree
+  there, so two never write to the same files.
+- Check its result as you check a worker's report. Collect or stop your subagents
+  before you hand off, renew or settle yourself.
+
 ## Start a worker
 
 Start fresh when the assignment needs no inherited conversation. Fork an existing
-session when its context is useful or the user asks. Use only the worker tools
-below; the companion MCP server serves them (Claude names them
-`mcp__companion__TOOL`). T3 refuses `t3_thread_launch`, `create_threads`,
-`delegate_task` and `t3_thread_transfer` forks, so a worker lands only where the
-allocation chose. If this session has no companion tools, call one from a shell
-with `t3w companion TOOL input.json`, as in `t3w companion t3_worker_list`.
+session when its context is useful or the user asks. The companion MCP server
+serves the worker tools below (Claude names them `mcp__companion__TOOL`). T3
+refuses `t3_thread_launch`, `create_threads`, `delegate_task` and
+`t3_thread_transfer` forks, so a worker lands only where the allocation chose.
+If this session has no companion tools, call one from a shell with
+`t3w companion TOOL input.json`, as in `t3w companion t3_worker_list`.
 
 1. **Name.** `t3w profile [--project NAME_OR_PATH]` prints the account aliases,
    models, fixed efforts and the project's naming policy. Name the worker as in
