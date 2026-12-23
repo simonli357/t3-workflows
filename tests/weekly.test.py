@@ -117,7 +117,8 @@ elif me == 'pnpm':
     Path('node_modules/.bin/vp').symlink_to(lab / 'tools/vp')
 elif 'check-changed.ts' in call:
     (lab / 'cores').write_text(str(len(os.sched_getaffinity(0))))
-    codes = [subprocess.call(['vp', *c]) for c in (['check', '--no-fmt'], ['test', 'run', 'a.test.ts', 'b.browser.test.ts'])]
+    codes = [subprocess.call(['vp', *c]) for c in (
+        ['check', '--no-fmt'], ['test', 'run', *sorted(str(p) for p in Path().glob('*.test.ts'))])]
     sys.exit(any(codes))
 elif call.startswith('vp test run'):
     results = []
@@ -324,6 +325,17 @@ exit 0
                               cwd=self.up, env=env, capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stderr), (0, ''))
         self.assertEqual(json.loads(next(checks.glob('*.json')).read_text())['secondTry'], ['a.test.ts'])
+
+    def test_each_failed_file_runs_again_in_a_run_of_its_own(self):
+        self.commit(self.ours, 'feat: third', {'c.test.ts': ''})
+        self.plan([], {'a.test.ts': ['failed'], 'b.browser.test.ts': ['failed', 'failed']})
+        code, calls = self.weekly()
+        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')],
+                         ['vp test run a.test.ts b.browser.test.ts c.test.ts', 'vp test run a.test.ts', 'vp test run b.browser.test.ts'])
+        failure = self.state('weekly-failed.json')['failure']
+        self.assertEqual(code, 1)
+        self.assertIn('b.browser.test.ts: it works', failure)
+        self.assertNotIn('a.test.ts: it works', failure)
 
     def test_an_error_outside_the_tests_runs_all_of_them_again(self):
         self.plan([['vp test run', 'Unhandled Error: Failed to connect to the browser session "x"', 1]], {})

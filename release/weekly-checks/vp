@@ -50,7 +50,10 @@ def main():
             again = [a for a in named if not passed(files.get(a))]
             if not again or 'Unhandled Error' in output.read_text(errors='replace'):
                 again = named  # vitest counts such an error against no file, so any of them may have it
-            code, files = test([a for a in args if a not in named or a in again], VITEST_MAX_WORKERS='1')
+            # Each in a run of its own: together, files that load the whole app overload the browser again.
+            alone = [[name] for name in again] if again != named else [named]
+            runs = [test([a for a in args if a not in named or a in files], VITEST_MAX_WORKERS='1') for files in alone]
+            code, files = max(abs(code) for code, _ in runs), {name: file for _, found in runs for name, file in found.items()}
         if code:
             for name in [a for a in again if not passed(files.get(a))] or again:
                 file = files.get(name, {'message': 'did not run', 'assertionResults': []})
