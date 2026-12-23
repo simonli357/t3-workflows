@@ -348,8 +348,11 @@ def build(steps, src, job, env, ver, release_tag):
         # Each build-exe empties dist-exe, so pack each platform right after building it.
         run(['node', 'apps/server/scripts/cli.ts', 'build-exe', '--verbose',
              *(['--target', 'win-x64'] if platform == 'win' else [])], cwd=src, env=env, timeout=SLOW)
+        for program in (src / 'apps/server/dist-exe').glob('t3*'):
+            unname(program, job)
         run(['node', 'scripts/build-cli-archive.ts', '--platform', platform, '--arch', 'x64', '--version', ver,
              '--resource-monitor-dir', monitor, '--output-dir', out], cwd=src, env=env, timeout=SLOW)
+        nameless(archives[platform], job)
 
     steps('Building the server', server, src / 'apps/server/dist/client')
     monitors = {key: official / f't3-{release_tag[1:]}-{key}/resource-monitor' for key in ('linux-x64', 'win32-x64')}
@@ -364,17 +367,37 @@ def build(steps, src, job, env, ver, release_tag):
     return archives
 
 
+def nameless(file, job):
+    """The patches were checked before the build. What a build can add to them is the folder it ran in."""
+    show = {'.gz': 'tar -xzOf', '.zip': 'unzip -p'}.get(file.suffix, 'cat')
+    if found := run(['sh', '-c', show + ' "$1" | grep -aoF -m 9 -e "$2" -e "$3"', '-', file, Path.home(), job], check=False):
+        raise Fault(f'{file.name} names folders of this computer, so it cannot be published:\n' + found)
+
+
+def unname(program, job):
+    """Node writes where its main script was into the program, and shows it only in error texts. Before
+    the program is packed and tested, a name of the same length takes the place of the job's folder."""
+    folder = os.fsencode(job)
+    program.write_bytes(program.read_bytes().replace(folder, b'/t3'.ljust(len(folder), b'_')))
+
+
+def adapted(src, name, changes):
+    """A copy of upstream's script with our changes, beside the original."""
+    text = (src / f'scripts/{name}.ts').read_text()
+    for theirs, ours in changes:
+        if theirs not in text:
+            log(f"Upstream's {name} no longer has {theirs}; it runs with what it has now")
+        text = text.replace(theirs, ours)
+    script = src / f'scripts/{name}.weekly.ts'
+    script.write_text(text)
+    return script
+
+
 def smoke(src, env, archive, ver):
     """Upstream's check of the packed archive, on a port of its own and with the time a busy computer needs:
     upstream takes port 47700 when it looks free, so two builds can take it, and waits 30 seconds."""
-    text = (src / 'scripts/smoke-cli-archive.ts').read_text()
-    for theirs, ours in (('net.findAvailablePort(47700)', 'net.reserveLoopbackPort()'),
-                         ('Duration.seconds(30)', 'Duration.minutes(5)')):
-        if theirs not in text:
-            log(f"Upstream's archive check no longer has {theirs}; it runs with what it has now")
-        text = text.replace(theirs, ours)
-    script = src / 'scripts/smoke-cli-archive.weekly.ts'
-    script.write_text(text)
+    script = adapted(src, 'smoke-cli-archive', (('net.findAvailablePort(47700)', 'net.reserveLoopbackPort()'),
+                                                ('Duration.seconds(30)', 'Duration.minutes(5)')))
     run(['node', script, '--archive', archive, '--expect-version', ver], cwd=src, env=env, timeout=SLOW)
 
 
@@ -385,12 +408,17 @@ def desktop(src, job, env, ver, monitor, wsl_runtime, archive):
     reuse.mkdir(parents=True, exist_ok=True)
     shutil.copy2(next(monitor.rglob('*.exe')), reuse)
     run(['vp', 'run', '--filter', '@t3tools/desktop', 'build'], cwd=src, env=env, timeout=SLOW)
-    run(['node', 'scripts/build-desktop-artifact.ts', '--platform', 'win', '--target', 'dir', '--arch', 'x64',
+    # pnpm's note about its last install names the job's folder; upstream leaves it out of its other archives.
+    globs = 'ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch)'
+    script = adapted(src, 'build-desktop-artifact', (
+        (globs, globs.replace('resolve', '["**/node_modules/.pnpm-workspace-state-v1.json", ...resolve') + ']'),))
+    run(['node', script, '--platform', 'win', '--target', 'dir', '--arch', 'x64',
          '--build-version', ver, '--skip-build', '--wsl-runtime', wsl_runtime, '--output-dir', job / 'outputs/desktop'],
         cwd=src, env={**env, 'T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR': 'true'}, timeout=SLOW)
     archive.unlink(missing_ok=True)  # zip would add to one that an earlier try left
     run(['zip', '-qr1', archive, '.'], cwd=job / 'outputs/desktop/win-unpacked')
     shutil.rmtree(job / 'outputs/desktop')
+    nameless(archive, job)
 
 
 def runtime_dir(archive, root, manifest):
@@ -558,10 +586,8 @@ def publish(cfg, job):
     run(['sh', '-c', 'git -C "$1" archive FETCH_HEAD companion ":!*.test.mjs" ":!*.md" | tar -xC "$1" && '
          'git -C "$2" archive --prefix=workflows/ HEAD | tar -xC "$1"', '-', main, HERE.parent])
     git('add', '-A')
-    # The patches were checked before the build. What a build can add to them is the folder it ran in.
-    if found := run(['sh', '-c', '{ tar -xzOf t3-linux-x64.tar.gz; unzip -p t3-windows-x64.zip; unzip -p t3-windows-x64-desktop.zip;'
-                     ' cat package.json; } | grep -aoF -m 9 -e "$1" -e "$2"', '-', Path.home(), job], cwd=files, check=False):
-        raise Stop('Not published: the build names folders of this computer:\n' + found)
+    for file in sorted(files.iterdir()):
+        nameless(file, job)
     if git('status', '--porcelain'):
         git('commit', '--quiet', '-m', f'chore: companion and t3w for T3 {ver}')
         run(['node', HERE.parent / 'bin/check-private.mjs', main, 'origin/main..HEAD'])

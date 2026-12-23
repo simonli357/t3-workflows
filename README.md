@@ -136,8 +136,8 @@ snapshot of its data with the trial's isolation, and is then stopped. Stock upst
 fork's database, so until the switch `upstream.carryOver` (`BRANCH:FILE` on the patch remote)
 names the SQL that prepares both copies the way the switch will; without it both start from
 `statev2.sqlite`. The migration ledger the trial ends with goes into the build, and a release checks
-each computer's V2 database against it. The Windows desktop app is built too. Each large copy first checks the
-free disk space.
+each computer's V2 database against it. The Windows desktop app is built too. A package that names a folder of
+this computer stops the run as soon as it is built. Each large copy first checks the free disk space.
 
 When everything passes, the first series, rebased, is pushed as `patches/v<new>`, and the build is
 published for other people's computers: a release on the patch remote, and on its `main` this package

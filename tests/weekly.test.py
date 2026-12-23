@@ -6,10 +6,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
 import weekly
@@ -91,7 +93,8 @@ if text := pop('faults', fault):
 option = lambda name: args[args.index(name) + 1]
 def bundle(path, folder):
     path.parent.mkdir(parents=True, exist_ok=True)
-    (lab / 'monitor.exe').write_text('x')
+    program = Path('apps/server/dist-exe/t3')
+    (lab / 'monitor.exe').write_text(program.read_text() if program.exists() else 'x')
     add = (lambda b: b.add(lab / 'monitor.exe', folder + '/resource-monitor/monitor.exe')) if path.suffix == '.gz' else (
         lambda b: b.write(lab / 'monitor.exe', folder + '/resource-monitor/monitor.exe'))
     with (tarfile.open(path, 'w:gz') if path.suffix == '.gz' else zipfile.ZipFile(path, 'w')) as b:
@@ -132,17 +135,22 @@ elif call.startswith('vp test run'):
     sys.exit(any(r['status'] == 'failed' for r in results))
 elif call.startswith('vp run --filter t3 '):
     Path('apps/server/dist/client').mkdir(parents=True)
+elif 'build-exe' in call:
+    Path('apps/server/dist-exe').mkdir(parents=True, exist_ok=True)
+    Path('apps/server/dist-exe/t3').write_text(os.path.abspath('apps/server/dist-exe/bin.mjs'))
 elif 'build-cli-archive.ts' in call:
     linux = option('--platform') == 'linux'
     name = f"t3-{option('--version')}-" + ('linux-x64' if linux else 'win32-x64')
     bundle(Path(option('--output-dir')) / (name + ('.tar.gz' if linux else '.zip')), name)
-elif 'build-desktop-artifact.ts' in call:
+elif 'build-desktop-artifact' in call:
+    (lab / 'desktop').write_text(Path(args[0]).read_text())
     (Path(option('--output-dir')) / 'win-unpacked').mkdir(parents=True)
     (Path(option('--output-dir')) / 'win-unpacked/app').write_text('x')
 elif 'smoke-cli-archive' in call:
     (lab / 'smoke').write_text(Path(args[0]).read_text())
 '''
 
+DESKTOP = 'ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),'
 SMOKE = 'const port = yield* net.findAvailablePort(47700); wait(Duration.seconds(30));'
 LOCK = "fatal: Unable to create '/other/.git/index.lock': File exists."
 OFFLINE = 'ssh: connect to host minibox port 22: Connection timed out'
@@ -164,7 +172,7 @@ class RunTests(unittest.TestCase):
         self.up, self.ours = lab / 'upstream', lab / 'ours'
         self.commit(self.up, 'chore: release', {
             'package.json': '{"engines": {"node": "26.8.2"}}', '.env.example': '', '.gitignore': 'node_modules\ndist\n.env\n',
-            'scripts/smoke-cli-archive.ts': SMOKE, 'a.test.ts': '', 'b.browser.test.ts': '', 'server.ts': 'one'}, 'v0.1.1')
+            'scripts/smoke-cli-archive.ts': SMOKE, 'scripts/build-desktop-artifact.ts': DESKTOP, 'a.test.ts': '', 'b.browser.test.ts': '', 'server.ts': 'one'}, 'v0.1.1')
         subprocess.run(['git', 'clone', '-q', '-b', 'patches/v0.1.1', self.up, self.ours], check=True)
         self.commit(self.ours, 'feat: first', {'first.ts': ''})
         self.commit(self.ours, 'feat: second', {'second.ts': ''})
@@ -374,6 +382,29 @@ exit 0
         self.weekly()
         self.assertEqual((self.lab / 'smoke').read_text(),
                          'const port = yield* net.reserveLoopbackPort(); wait(Duration.minutes(5));')
+
+    def test_the_packages_do_not_name_the_folder_they_were_built_in(self):
+        self.weekly()
+        job = self.published[0]
+        for archive in (job / 'outputs/runtimes').glob('*-x64.*'):
+            linux = archive.suffix == '.gz'
+            opened = tarfile.open(archive) if linux else zipfile.ZipFile(archive)
+            with opened, tempfile.TemporaryDirectory() as folder:
+                opened.extractall(folder, **({'filter': 'data'} if linux else {}))
+                program = next(Path(folder).rglob('monitor.exe')).read_text()
+            self.assertEqual((program[:4], len(program)), ('/t3_', len(f'{job}/repo/apps/server/dist-exe/bin.mjs')))
+        self.assertIn('ignore: ["**/node_modules/.pnpm-workspace-state-v1.json", ...resolveWindowsServerAsarIgnoreGlobs(input.arch)],',
+                      (self.lab / 'desktop').read_text())
+
+    def test_a_package_that_names_its_folder_stops_the_run_before_it_is_tried(self):
+        with patch.object(weekly, 'unname', lambda *_: None):
+            code, calls = self.weekly()
+        self.assertEqual((code, self.waits, self.published), (1, [], []))
+        self.assertIn('linux-x64.tar.gz names folders of this computer', self.state('weekly-failed.json')['failure'])
+        for part in ('--platform win', 'smoke-', 'windows_check'):
+            self.assertEqual(self.count(calls, part), 0, part)
+        code, calls = self.weekly()  # with the cause gone it goes on with the packages, not with the checks
+        self.assertEqual((code, self.count(calls, 'check-changed.ts'), len(self.published)), (0, 0, 1))
 
     def test_the_checks_leave_a_busy_computer_most_of_its_cores(self):
         with patch.object(weekly.os, 'getloadavg', lambda: (1000, 1000, 1000)):
