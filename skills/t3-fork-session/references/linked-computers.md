@@ -13,8 +13,9 @@ example `laptop` and `desktop`.
   whether it `started`, `steered`, `queued`, or `restarted` the recipient, and
   the delivered message names the sender session and computer so the recipient
   can reply directly with `t3_session_send`.
-- **Fresh worker:** the normal start with the target's `environmentId` and its own
-  `projectId`. Keep both unchanged on retries.
+- **Fresh worker:** the normal start with the target's `environmentId`. It lands in
+  your project's checkout there; without one, nothing starts. Give `projectId`
+  only for another project. Keep both unchanged on retries.
 - **Fork:** `t3_worker_spawn` with `environment: "LABEL"` and a source session on
   that computer.
 - **Manage:** the worker tools work as for local workers. `state: "unreachable"`

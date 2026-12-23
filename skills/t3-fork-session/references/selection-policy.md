@@ -5,15 +5,19 @@
 In `t3_start_allocated_assignment`, and in `t3_allocate_account`, which previews
 the same choice without starting anything:
 
-- Account: `account`, its instance ID. Exact: drained there means refused.
-- Model: `model`, the model ID, with the table's effort; add `effort` to pin that
-  too. A pinned model that is drained everywhere is replaced like any other.
+- Account: `account`, its instance ID.
+- Model: `model`, the exact model ID, with the table's effort (or the account
+  pin's, when that is for this model); add `effort` to pin that too. `effort`
+  alone keeps the table's model.
 - Provider family: `driver` (such as `"claudeAgent"` or `"codex"`), only when
   the user asked for that family. Without it the server ranks the accounts of
   every enabled provider that has a table together, so never add it to steer
   the choice yourself.
 
-Preserve every pin on retries.
+A pin is exact and wins over the table, the account pins and Fable mode. When it
+cannot run (drained, not offered, not valid) nothing starts and `reason` says
+why; no other model or effort stands in. `chosen` in the result is what the
+worker runs. Preserve every pin on retries.
 
 ## A pin ends after 24 hours
 

@@ -7,9 +7,10 @@ choice needs explaining.
 - `t3_allocate_account` previews the account, model, effort and computer a start
   would get, with the reason. Give `difficulty`, `stakes` and `hours` as for a
   start; it reserves nothing.
-- `t3_recommend_computer` (with your `projectId`) gives memory, CPU and working
-  sessions on every linked computer that has a checkout of the project. An
-  offline computer is listed with nulls, not zeros.
+- `t3_recommend_computer` gives memory, CPU and working sessions on every linked
+  computer and ranks those with a checkout of your own project, whose ID there
+  is `projectId` (give `projectId` to ask about another project). An offline
+  computer is listed with nulls, not zeros.
 - `t3_usage_measurements` gives every account's quota windows and rates and
   recent turns with context size, timing and token costs (`lookbackHours`,
   `turnLimit`, `instanceId`, `threadId`). Quota rates are account-wide: do not
