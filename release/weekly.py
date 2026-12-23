@@ -102,6 +102,18 @@ def end(process):
     return ''
 
 
+def memory_kills():
+    """How often the kernel killed a program because this run's cgroup had used up its memory limit."""
+    events = Path('/sys/fs/cgroup' + Path('/proc/self/cgroup').read_text().strip().rpartition(':')[2], 'memory.events')
+    return int(re.search(r'^oom_kill (\d+)', events.read_text(), re.M)[1]) if events.exists() else 0
+
+
+def stop_with_cause(before):
+    """systemd ends the whole run (SIGTERM) when one of its programs is killed for memory."""
+    sys.exit('Stopped' + (': a step needed more memory than this run may use. Start it again with a higher limit; it goes '
+                          'on after the last finished step' if memory_kills() > before else ''))
+
+
 def retry(report, name, action, src=None):
     """Try a step again after a wait when a passing problem stopped it. The report lists every such try."""
     for tries, wait in enumerate((*WAITS, None), 1):
@@ -287,7 +299,8 @@ def check(src, job, env, target, report):
     env = {**env, 'CHECK_CHANGED_TIMEOUT': str(SLOW), 'WEEKLY_CHECKS': str(folder), 'WEEKLY_VP': str(src / 'node_modules/.bin/vp'),
            'PATH': os.pathsep.join([str(HERE / 'weekly-checks'), env['PATH']])}
     if os.getloadavg()[0] > os.cpu_count():  # other work has the cores: more at a time only takes more memory
-        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', **env}
+        # The type checker (tsrs) starts one checker for each core, each with its own copy of the types.
+        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', 'RAYON_NUM_THREADS': '4', **env}
     failure = None
     try:
         run(['node', 'scripts/check-changed.ts', target, '--compact'], cwd=src, env=env, timeout=3 * SLOW)
@@ -738,7 +751,7 @@ def main():
         except BlockingIOError:
             sys.exit('Another weekly update is running')
         # So that a stopped run ends the step it is in, with everything that step started.
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit('Stopped'))
+        signal.signal(signal.SIGTERM, lambda *_, before=memory_kills(): stop_with_cause(before))
         try:
             update(args, cfg, state, report)
         except Exception as error:

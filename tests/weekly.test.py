@@ -369,6 +369,13 @@ class TimeLimitTests(unittest.TestCase):
                 self.assertFalse(Path(f'/proc/{child.read_text().strip()}/cwd').exists())
         self.assertRegex(str(stopped.exception), r'(?s)was stopped: not finished after 0 minutes.*working')
 
+    def test_a_run_that_is_ended_for_its_memory_says_so(self):
+        for kills, cause in ((3, 'Stopped'), (4, 'Stopped: a step needed more memory')):
+            with patch.object(weekly, 'memory_kills', lambda: kills), self.assertRaises(SystemExit) as stopped:
+                weekly.stop_with_cause(3)
+            self.assertRegex(stopped.exception.code, f'^{cause}')
+            self.assertEqual('memory' in stopped.exception.code, kills > 3)
+
 
 if __name__ == '__main__':
     unittest.main()
