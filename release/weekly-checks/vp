@@ -47,13 +47,16 @@ def main():
         code, files = test(args)
         named = [a for a in args if os.path.isfile(a)]
         if code:
+            failed = [a for a in named if files.get(a) and not passed(files[a])]
             again = [a for a in named if not passed(files.get(a))]
-            if not again or 'Unhandled Error' in output.read_text(errors='replace'):
-                again = named  # vitest counts such an error against no file, so any of them may have it
             # Each in a run of its own: together, files that load the whole app overload the browser again.
-            alone = [[name] for name in again] if again != named else [named]
+            alone = [[name] for name in again]
+            if not again or 'Unhandled Error' in output.read_text(errors='replace'):
+                again, alone = named, [named]  # vitest counts such an error against no file, so any of them may have it
             runs = [test([a for a in args if a not in named or a in files], VITEST_MAX_WORKERS='1') for files in alone]
             code, files = max(abs(code) for code, _ in runs), {name: file for _, found in runs for name, file in found.items()}
+            # Upstream passes --passWithNoTests, so a run that did not find the file ends without an error too.
+            code = code or int(any(not passed(files.get(name)) for name in failed))
         if code:
             for name in [a for a in again if not passed(files.get(a))] or again:
                 file = files.get(name, {'message': 'did not run', 'assertionResults': []})

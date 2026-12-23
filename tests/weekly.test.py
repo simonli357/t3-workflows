@@ -124,6 +124,8 @@ elif call.startswith('vp test run'):
     results = []
     for name in [a for a in args if a.endswith('.test.ts')]:
         status = pop('tests', lambda t: t[name].pop(0) if t.get(name) else 'passed')
+        if status == 'not found':
+            continue
         results.append({'name': os.path.abspath(name), 'status': status, 'message': '',
                         'assertionResults': [{'status': status, 'fullName': 'it works', 'failureMessages': [chr(27) + '[31mError' + chr(27) + '[39m: ' + status]}]})
     Path(next(a.split('=', 1)[1] for a in args if a.startswith('--outputFile.json='))).write_text(json.dumps({'testResults': results}))
@@ -336,6 +338,14 @@ exit 0
         self.assertEqual(code, 1)
         self.assertIn('b.browser.test.ts: it works', failure)
         self.assertNotIn('a.test.ts: it works', failure)
+
+    def test_a_failed_file_that_the_second_run_does_not_find_has_not_passed(self):
+        self.plan([], {'a.test.ts': ['failed', 'not found'], 'b.browser.test.ts': ['failed', 'passed']})
+        code, calls = self.weekly()
+        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')],
+                         ['vp test run a.test.ts b.browser.test.ts', 'vp test run a.test.ts', 'vp test run b.browser.test.ts'])
+        self.assertEqual(code, 1)
+        self.assertIn('a.test.ts: did not run', self.state('weekly-failed.json')['failure'])
 
     def test_an_error_outside_the_tests_runs_all_of_them_again(self):
         self.plan([['vp test run', 'Unhandled Error: Failed to connect to the browser session "x"', 1]], {})
