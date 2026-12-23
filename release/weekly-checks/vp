@@ -45,7 +45,7 @@ def main():
     started, again, cause = time.time(), [], ''
     if tests := args[:2] == ['test', 'run']:
         code, files = test(args)
-        named = [a for a in args if Path(a).is_file()]
+        named = [a for a in args if os.path.isfile(a)]
         if code:
             again = [a for a in named if not passed(files.get(a))]
             if not again or 'Unhandled Error' in output.read_text(errors='replace'):

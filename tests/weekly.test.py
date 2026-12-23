@@ -315,6 +315,16 @@ exit 0
         self.assertIn('--browser.connectTimeout=600000', first)
         self.assertNotIn(' a.test.ts', second)
 
+    def test_a_long_name_pattern_is_not_taken_for_a_file(self):
+        self.plan([], {'a.test.ts': ['failed']})
+        checks = self.lab / 'checks'
+        checks.mkdir()
+        env = {**os.environ, 'WEEKLY_CHECKS': str(checks), 'WEEKLY_VP': str(self.lab / 'tools/vp'), 'PATH': 'unused:' + os.environ['PATH']}
+        done = subprocess.run([Path(weekly.__file__).parent / 'weekly-checks/vp', 'test', 'run', 'a.test.ts', '-t', 'compiles x$|' * 500],
+                              cwd=self.up, env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        self.assertEqual(json.loads(next(checks.glob('*.json')).read_text())['secondTry'], ['a.test.ts'])
+
     def test_an_error_outside_the_tests_runs_all_of_them_again(self):
         self.plan([['vp test run', 'Unhandled Error: Failed to connect to the browser session "x"', 1]], {})
         code, calls = self.weekly()
