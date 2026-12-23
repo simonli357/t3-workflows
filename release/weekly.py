@@ -87,7 +87,7 @@ def run(args, *, cwd=None, env=None, timeout=1800, check=True):
 
 
 def tail(output):
-    return '\n'.join(output.strip().splitlines()[-25:])
+    return re.sub(r'\x1b\[[0-9;]*m', '', '\n'.join(output.strip().splitlines()[-25:]))  # without colours
 
 
 def end(process):

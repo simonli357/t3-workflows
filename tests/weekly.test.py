@@ -123,7 +123,7 @@ elif call.startswith('vp test run'):
     for name in [a for a in args if a.endswith('.test.ts')]:
         status = pop('tests', lambda t: t[name].pop(0) if t.get(name) else 'passed')
         results.append({'name': os.path.abspath(name), 'status': status, 'message': '',
-                        'assertionResults': [{'status': status, 'fullName': 'it works', 'failureMessages': ['Error: ' + status]}]})
+                        'assertionResults': [{'status': status, 'fullName': 'it works', 'failureMessages': [chr(27) + '[31mError' + chr(27) + '[39m: ' + status]}]})
     Path(next(a.split('=', 1)[1] for a in args if a.startswith('--outputFile.json='))).write_text(json.dumps({'testResults': results}))
     sys.exit(any(r['status'] == 'failed' for r in results))
 elif call.startswith('vp run --filter t3 '):
@@ -324,7 +324,7 @@ exit 0
         self.plan([], {'a.test.ts': ['failed', 'failed', 'failed', 'failed']})
         code, calls = self.weekly()
         self.assertEqual((code, self.waits, self.count(calls, 'notify-send')), (1, [], 1))
-        self.assertIn('a.test.ts: it works', self.state('weekly-failed.json')['failure'])
+        self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
         self.assertEqual(self.count(calls, 'vp run'), 0)
         code, calls = self.weekly()  # goes on with the tests alone, and they still stop it
         self.assertEqual((code, self.count(calls, 'vp check'), self.count(calls, 'vp test run')), (1, 0, 2))

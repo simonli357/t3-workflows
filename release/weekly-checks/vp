@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -61,6 +62,7 @@ def main():
     text = output.read_text(errors='replace')
     if code:
         cause += '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})'
+        cause = re.sub(r'\x1b\[[0-9;]*m', '', cause)  # vitest's colours
     record.write_text(json.dumps({'check': ' '.join(args[:3]), 'tests': tests, 'passed': not code, 'secondTry': again,
                                   'cause': cause, 'seconds': round(time.time() - started), 'output': str(output)}, indent=2))
     print(text, end='')
