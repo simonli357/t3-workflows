@@ -116,6 +116,7 @@ elif me == 'pnpm':
     Path('node_modules/.bin/vp').unlink(missing_ok=True)
     Path('node_modules/.bin/vp').symlink_to(lab / 'tools/vp')
 elif 'check-changed.ts' in call:
+    (lab / 'cores').write_text(str(len(os.sched_getaffinity(0))))
     codes = [subprocess.call(['vp', *c]) for c in (['check', '--no-fmt'], ['test', 'run', 'a.test.ts', 'b.browser.test.ts'])]
     sys.exit(any(codes))
 elif call.startswith('vp test run'):
@@ -341,6 +342,11 @@ exit 0
         self.weekly()
         self.assertEqual((self.lab / 'smoke').read_text(),
                          'const port = yield* net.reserveLoopbackPort(); wait(Duration.minutes(5));')
+
+    def test_the_checks_leave_a_busy_computer_most_of_its_cores(self):
+        with patch.object(weekly.os, 'getloadavg', lambda: (1000, 1000, 1000)):
+            self.weekly()
+        self.assertLessEqual(int((self.lab / 'cores').read_text()), 4)
 
     def test_a_taken_port_is_a_passing_problem(self):
         self.plan([['smoke-cli-archive', 'Error: listen EADDRINUSE: address already in use 127.0.0.1:47700', 1]], {})

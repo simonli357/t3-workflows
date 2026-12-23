@@ -298,12 +298,14 @@ def check(src, job, env, target, report):
             record.unlink()
     env = {**env, 'CHECK_CHANGED_TIMEOUT': str(SLOW), 'WEEKLY_CHECKS': str(folder), 'WEEKLY_VP': str(src / 'node_modules/.bin/vp'),
            'PATH': os.pathsep.join([str(HERE / 'weekly-checks'), env['PATH']])}
+    command = ['node', 'scripts/check-changed.ts', target, '--compact']
     if os.getloadavg()[0] > os.cpu_count():  # other work has the cores: more at a time only takes more memory
-        # The type checker (tsrs) starts one checker for each core, each with its own copy of the types.
-        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', 'RAYON_NUM_THREADS': '4', **env}
+        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', **env}
+        # Lint and the type checker start a thread for each core they may use; lint has no other limit than this.
+        command = ['taskset', '-c', ','.join(str(core) for core in sorted(os.sched_getaffinity(0))[:4]), *command]
     failure = None
     try:
-        run(['node', 'scripts/check-changed.ts', target, '--compact'], cwd=src, env=env, timeout=3 * SLOW)
+        run(command, cwd=src, env=env, timeout=3 * SLOW)
     except Stop as error:
         failure = error
     records = [read(record) for record in folder.glob('*.json')]

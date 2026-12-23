@@ -150,7 +150,9 @@ otherwise it reports the build and waits for a yes.
 A problem that can pass by itself is tried again after 1, 5 and 15 minutes: another process's Git lock, a
 dropped connection, a port in use, a step killed for lack of memory. A Git lock that no process has open is
 removed from the run's own worktree. Test files that fail are run once more, alone. `retries` and `secondTry` in
-`weekly.json` name everything that needed another try. Each build and check has 4 hours.
+`weekly.json` name everything that needed another try. Each build and check has 4 hours. The type check needs the
+most memory: on 4 cores, which is what a busy computer gives it, 6 GB in memory and 4 GB in swap at the same time. A run
+under a memory limit needs about 10 GB for it, and says so when it is ended for its memory.
 
 Any other failure stops the run: nothing is pushed or installed.
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the cause and the conflict diffs, and a critical
