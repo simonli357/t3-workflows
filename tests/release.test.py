@@ -357,9 +357,9 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(release.activate(args, built, job, {'before': [[1, 'First']]})['status'], 'healthy')
                 self.assertEqual(stops[0], ('old', waited))
 
-    def windows_desktop(self, folder, wanted):
+    def windows_desktop(self, folder, wanted, extra=()):
         """The real Windows controller with PowerShell and the desktop process replaced by `desktop`."""
-        home, job, args, built = self.activation(folder, wanted, ['--desktop', str(Path(folder) / 'app/T3.exe'), '--close-seconds', '5'])
+        home, job, args, built = self.activation(folder, wanted, ['--desktop', str(Path(folder) / 'app/T3.exe'), '--close-seconds', '5', *extra])
         resources = Path(folder) / 'app/resources'; resources.mkdir(parents=True)
         for name in ['server.asar', 'app.asar']:
             (resources / name).write_text('old')
@@ -391,6 +391,20 @@ class ReleaseTests(unittest.TestCase):
                    patch.object(release.subprocess, 'Popen', side_effect=popen), patch.object(release, 'descriptor', side_effect=descriptor),
                    patch.object(release, 'repack', side_effect=lambda old, target, version, dist=None: Path(target).write_text(version))]
         return home, job, args, built, desktop, patches
+
+    def test_windows_prepares_at_low_priority_and_switches_at_normal(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack, self.clock():
+            home, job, args, built, desktop, patches = self.windows_desktop(folder, [[1, 'First']], ['--switch-at', '12:00'])
+            [stack.enter_context(p) for p in patches]
+            stack.enter_context(patch.object(release.time, 'localtime', return_value=time.struct_time((2026, 1, 2, 11, 0, 0, 4, 2, 0))))
+            raised = []
+            stack.enter_context(patch.object(release, 'normal_priority', side_effect=lambda low=False: raised.append((low, desktop['state'], release.time.monotonic()))))
+            with patch.object(release, 'health', return_value={}):
+                release.activate(args, built, job, {'before': [[1, 'First']]})
+            # Before the old app closes: the new one inherits this process's priority.
+            self.assertEqual(raised, [(False, 'open', 3600)])
+            self.assertEqual(desktop['launched'], ['new/new'])
 
     def test_windows_desktop_is_never_left_closed(self):
         from contextlib import ExitStack
