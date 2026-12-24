@@ -513,7 +513,8 @@ def install(cfg, job, names, dry_run):
 
 def release(cfg, archives, runtimes, dry_run, report):
     """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
-    extra = ['--dry-run'] if dry_run else []
+    # A new release can rebuild indexes of a database of several GB, which took 11 minutes on a busy computer.
+    extra = ['--ready-seconds', '1800', *(['--dry-run'] if dry_run else [])]
     report['release'] = []
     for computer in cfg['computers']:
         name = computer['name']
