@@ -72,7 +72,8 @@ def clean_env(source=None):
 def normal_priority(low=False):
     """A scheduled task runs at low CPU, memory and disk priority, and the desktop it launches inherits them:
     Windows then pages the server out and its database reads take minutes. Run this process, and so the build
-    and the app, at the priority of a program started from the desktop. `low`: like `start /low`, until called again."""
+    and the app, at the priority of a program started from the desktop. `low`: the processor just below normal, until called again;
+    the disk stays normal, because at low disk priority a busy computer copies only a few files a minute."""
     import ctypes
     from ctypes import wintypes
     kernel, nt = ctypes.WinDLL('kernel32'), ctypes.WinDLL('ntdll')
@@ -81,8 +82,8 @@ def normal_priority(low=False):
     kernel.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     nt.NtSetInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG]
     me = kernel.GetCurrentProcess()
-    memory, disk = ctypes.c_ulong(5), ctypes.c_ulong(1 if low else 2)  # MEMORY_PRIORITY_NORMAL, IoPriorityLow or Normal
-    kernel.SetPriorityClass(me, 0x40 if low else 0x20)  # IDLE_PRIORITY_CLASS or NORMAL_PRIORITY_CLASS
+    memory, disk = ctypes.c_ulong(5), ctypes.c_ulong(2)  # MEMORY_PRIORITY_NORMAL, IoPriorityNormal
+    kernel.SetPriorityClass(me, 0x4000 if low else 0x20)  # BELOW_NORMAL_PRIORITY_CLASS or NORMAL_PRIORITY_CLASS
     kernel.SetProcessInformation(me, 0, ctypes.byref(memory), 4)  # ProcessMemoryPriority
     nt.NtSetInformationProcess(me, 33, ctypes.byref(disk), 4)  # ProcessIoPriority
 
@@ -1009,7 +1010,7 @@ def parser():
     p.add_argument('--node-version', help='Override the Node release the source pins')
     p.add_argument('--port', type=int, default=3773)
     p.add_argument('--migration-seconds', type=float, default=60)
-    p.add_argument('--switch-at', type=clock_time, metavar='HH:MM', help='Prepare now (on Windows at low priority), but stop the running version only at this time today')
+    p.add_argument('--switch-at', type=clock_time, metavar='HH:MM', help='Prepare now (on Windows just below normal priority), but stop the running version only at this time today')
     p.add_argument('--ready-seconds', type=float, default=900, help='Startup budget including 30 seconds of responsive descriptor and web probes')
     p.add_argument('--health-seconds', type=float, default=120)
     p.add_argument('--stall-ms', type=float, default=2000, help='Per-probe HTTP timeout; slower probes and event-loop stalls are counted')

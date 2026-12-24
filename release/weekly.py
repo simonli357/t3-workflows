@@ -615,7 +615,7 @@ def release(cfg, archives, runtimes, dry_run, report, switch_at=None):
             root = remote_job(computer, 'T3 weekly update release')
             host, task, remote = computer['ssh'], 't3-weekly-release-' + uuid.uuid4().hex[:8], root.replace('\\', '/')
             script = Path(report['job']) / 'outputs/release.cmd'
-            unpack = 'start "" /low /wait /b tar' if switch_at else 'tar'
+            unpack = 'start "" /belownormal /wait /b tar' if switch_at else 'tar'
             script.write_text('@echo off\r\ncd /d "%~dp0"\r\n'
                               f'mkdir desktop & {unpack} -xf runtime.zip & {unpack} -xf desktop.zip -C desktop\r\n'
                               # `copy` would read the + in our version as joining files.

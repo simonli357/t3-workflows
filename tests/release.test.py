@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
 import release
@@ -392,7 +392,17 @@ class ReleaseTests(unittest.TestCase):
                    patch.object(release, 'repack', side_effect=lambda old, target, version, dist=None: Path(target).write_text(version))]
         return home, job, args, built, desktop, patches
 
-    def test_windows_prepares_at_low_priority_and_switches_at_normal(self):
+    def test_preparing_never_lowers_the_disk_priority(self):
+        import ctypes
+        for low, processor in ((True, 0x4000), (False, 0x20)):
+            kernel, nt = MagicMock(), MagicMock()
+            with patch.object(ctypes, 'WinDLL', create=True, side_effect=lambda name: {'kernel32': kernel, 'ntdll': nt}[name]):
+                release.normal_priority(low=low)
+            self.assertEqual(kernel.SetPriorityClass.call_args.args[1], processor)
+            _, kind, value, _ = nt.NtSetInformationProcess.call_args.args
+            self.assertEqual((kind, value._obj.value), (33, 2))
+
+    def test_windows_prepares_below_normal_priority_and_switches_at_normal(self):
         from contextlib import ExitStack
         with tempfile.TemporaryDirectory() as folder, ExitStack() as stack, self.clock():
             home, job, args, built, desktop, patches = self.windows_desktop(folder, [[1, 'First']], ['--switch-at', '12:00'])
