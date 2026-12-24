@@ -50,7 +50,8 @@ T3 starts the successor itself: never create a competing one.
    this computer. Use `selfFork: true` only when the user asks to keep the full
    history: it copies what renewal is meant to shed. After a self-fork, end the
    turn.
-4. The result's `threadId` is the successor.
+4. The result's `threadId` is the successor. Your question worker goes to it too,
+   under its name: never start another.
 5. Give the user the successor's title and ID, stop guards that wake this
    session, and end the turn.
 

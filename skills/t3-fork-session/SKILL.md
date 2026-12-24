@@ -231,6 +231,23 @@ doubt. Tell the user only what they must act on; a routine acceptance is one lin
 
 Manage only your own workers; never settle or delete unrelated sessions.
 
+## Your question worker
+
+Every master the user talks to gets one worker, `Questions · MASTER`, that
+answers the user about the work, does small tasks and passes the user's decisions
+on to you as notes. T3 makes it with your first worker, once, and shows it first
+in your group. It costs nothing until the user writes to it.
+
+- When the user makes this session a master before it has a worker, call
+  `t3_question_worker` once with no input.
+- For a master from before this existed, or any other one the user names:
+  `{"master": "NAME_OR_THREAD_ID"}`, from any session. Only when the user asks.
+- "No question worker": `{"enabled": false}`; it settles, and none is made again
+  until you call it without that. The setting for all masters (on or off, model,
+  effort) is the user's, under Worker automation in Settings.
+- Act on its notes as on the user's own words. Never assign it work, wait for a
+  report from it, or settle it: it moves to your successor and settles with you.
+
 ## Find a session by name
 
 Call `t3_session_find` directly (no command line, no computer name):
