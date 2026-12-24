@@ -36,7 +36,7 @@ import time
 import traceback
 import uuid
 
-from release import GIB, carry_over as carry, clean_env, ledger, node26, read, required_node, save, vacuum
+from release import GIB, READY_SECONDS, carry_over as carry, clean_env, ledger, node26, read, required_node, save, vacuum
 
 HERE = Path(__file__).resolve().parent
 TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
@@ -547,7 +547,7 @@ def trial(job, runtime, report, carry_over):
         log('Preparing the trial copy with ' + carry_over.name)
         carry(Path(config['home']) / 'userdata', carry_over.read_text())
     try:
-        started = run([*TRIAL, 'start', '--job', job], timeout=1200)
+        started = run([*TRIAL, 'start', '--job', job], timeout=READY_SECONDS + 300)
         report['trial'] = json.loads(started[started.index('{'):])
         if not report['trial'].get('healthy'):
             raise Stop('The Linux runtime did not become healthy in the trial sandbox')
@@ -567,7 +567,7 @@ def windows(computer, archive, ver, report, carry_over):
     files = [HERE / n for n in ('release.py', 'repack.py', 'trial.py', 'windows_check.py')] + [archive]
     copy([*files, *([carry_over] if carry_over else [])], f'{host}:{root.replace(chr(92), "/")}/')
     out = ssh(host, f'cd /d "{root}" && py -3 -B windows_check.py --archive "{archive.name}" --version {ver}'
-              + (f' --carry-over {carry_over.name}' if carry_over else ''), timeout=2400, check=False)
+              + (f' --carry-over {carry_over.name}' if carry_over else ''), timeout=READY_SECONDS + 1500, check=False)
     report['windows'] = {'host': host, 'job': root, 'output': out[-3000:]}
     if '"healthy": true' not in out:
         raise Stop(f'The Windows runtime did not start on {host} (job {root}):\n' + out[-1500:])
@@ -592,8 +592,7 @@ def install(cfg, job, names, dry_run):
 
 def release(cfg, archives, runtimes, dry_run, report):
     """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
-    # A new release can rebuild indexes of a database of several GB, which took 11 minutes on a busy computer.
-    extra = ['--ready-seconds', '1800', *(['--dry-run'] if dry_run else [])]
+    extra = ['--ready-seconds', str(READY_SECONDS), *(['--dry-run'] if dry_run else [])]
     report['release'] = []
     for computer in cfg['computers']:
         name = computer['name']

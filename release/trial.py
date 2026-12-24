@@ -16,7 +16,7 @@ import sys
 import time
 import uuid
 
-from release import database, descriptor, prebuilt_runtime, read, save, vacuum, v2_count_checks
+from release import READY_SECONDS, database, descriptor, prebuilt_runtime, read, save, vacuum, v2_count_checks
 
 HERE = Path(__file__).resolve().parent
 
@@ -436,7 +436,7 @@ def parser():
     p.add_argument('--source-home', help='Explicit read-only V1 source, prepare only')
     p.add_argument('--runtime', help='Prebuilt V2 runtime for prepare, or optional replacement on explicit refresh')
     p.add_argument('--port', type=int, help='Independent loopback port, prepare only')
-    p.add_argument('--ready-seconds', type=float, default=900)
+    p.add_argument('--ready-seconds', type=float, default=READY_SECONDS)
     return p
 
 

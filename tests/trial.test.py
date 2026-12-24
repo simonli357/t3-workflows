@@ -1,4 +1,5 @@
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
+import release
 import trial
 
 
@@ -107,6 +109,14 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
         self.assertNotIn('projectSettings', active)
         self.assertEqual(trial.read(self.source / 'userdata/settings.json'), original)
         self.assertEqual(trial.read(Path(config['generation']) / 'input/userdata/settings.json'), original)
+
+    def test_a_trial_waits_as_long_for_the_start_as_an_install(self):
+        waits = []
+        with patch.object(trial, 'start', lambda root, seconds: waits.append(seconds)), redirect_stdout(io.StringIO()):
+            self.prepare()
+            trial.main(['start', '--job', str(self.job)])
+        self.assertEqual(waits, [release.READY_SECONDS])
+        self.assertGreaterEqual(release.READY_SECONDS, 1800)
 
     def test_overlap_and_repeat_prepare_refused(self):
         for root in (self.source, self.source / 'trial', self.job):

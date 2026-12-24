@@ -29,6 +29,8 @@ WINDOWS = os.name == 'nt'
 STARTUP_SETTLE_SECONDS = 30
 ORCHESTRATION_PROTOCOL = 2
 GIB = 1024 ** 3
+# A new release can rebuild indexes of a database of several GB, which took 15 minutes on a busy computer.
+READY_SECONDS = 1800
 PROBE_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 

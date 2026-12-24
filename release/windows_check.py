@@ -15,7 +15,7 @@ import sys
 import time
 import zipfile
 
-from release import carry_over, descriptor, save, vacuum
+from release import READY_SECONDS, carry_over, descriptor, save, vacuum
 from trial import SETTINGS, isolate_database
 
 
@@ -24,7 +24,7 @@ def main():
     p.add_argument('--archive', required=True)
     p.add_argument('--version', required=True)
     p.add_argument('--carry-over', help='Before the switch: SQL that prepares the V2 copy of the fork database')
-    p.add_argument('--ready-seconds', type=float, default=900)
+    p.add_argument('--ready-seconds', type=float, default=READY_SECONDS)
     args = p.parse_args()
     job = Path(__file__).resolve().parent
     runtime = job / 'runtime'
