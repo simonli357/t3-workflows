@@ -43,6 +43,9 @@ TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
 CONFIG = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
 SLOW = 4 * 3600  # for one build: minutes on an idle computer, over an hour on a busy one
 CHECKS = 15 * 60  # for all of upstream's checks together, from their start to their result
+# The steps that a build must have behind it to count as passed; --quick leaves them out.
+CHECKED, TRIED_LINUX, TRIED_WINDOWS = PASSED = ("Running upstream's checks", 'Trying the Linux runtime on a copy of the data',
+                                                'Trying the Windows runtime on a copy of the data')
 WAITS = (60, 300, 900)  # seconds before each new try of a step that a passing problem stopped
 PASSING = re.compile(
     r"\.lock': File exists|cannot lock ref|moved during the run|EADDRINUSE|address already in use|"
@@ -309,7 +312,7 @@ def check(cfg, src, job, target, report):
             if isinstance(error, Fault) or not (repeat or passing and time.time() + 60 < limit):
                 raise Fault(str(error)) from error
             log(f'{error}\nTrying again in 30 s')
-            report.setdefault('retries', []).append({'step': "Running upstream's checks", 'cause': str(error)[:1000]})
+            report.setdefault('retries', []).append({'step': CHECKED, 'cause': str(error)[:1000]})
             time.sleep(30)
 
 
@@ -686,6 +689,15 @@ def publish(cfg, job):
     log(f'Published {ver} on {repository}')
 
 
+def record(state, job):
+    """A build published by hand counts as passed when its job finished every check: the next run must not build it again."""
+    file = job / 'outputs/steps.json'
+    steps = read(file) if file.exists() else {'done': {}}
+    if set(PASSED) <= set(steps['done']):
+        save(state / 'weekly.json', {**steps['report'], 'job': str(job), 'passed': [steps['commits']],
+                                     'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'published': True})
+
+
 def notify(title, message):
     sent = subprocess.run(['notify-send', '--urgency=critical', '--app-name=T3 weekly update', title, message[:900]])
     log(f'notify-send exit {sent.returncode}: {title}')
@@ -783,17 +795,17 @@ def update(args, cfg, state, report):
             carry_over = job / 'outputs/carry-over.sql'
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
         if not args.quick:
-            steps("Running upstream's checks", lambda: check(cfg, src, job, target, report))
+            steps(CHECKED, lambda: check(cfg, src, job, target, report))
         archives = build(steps, src, job, env, ver, base_release)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': report['commit'], 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
         # A quick build must leave the database as it is; `t3w release` goes back when the ledger differs.
         manifest['migrations'] = (ledger(Path.home() / '.t3/userdata/statev2.sqlite') if args.quick else steps(
-            'Trying the Linux runtime on a copy of the data', lambda: trial(job, runtimes['linux'], report, carry_over)))
+            TRIED_LINUX, lambda: trial(job, runtimes['linux'], report, carry_over)))
         save(runtimes['linux'] / 'package.json', manifest)
         if not args.quick:
-            steps('Trying the Windows runtime on a copy of the data',
+            steps(TRIED_WINDOWS,
                   lambda: windows(cfg['windows'], archives['win'], ver, report, carry_over))
         runtimes['win'] = job / 'outputs/win' / archives['win'].stem
         shutil.rmtree(job / 'outputs/win', ignore_errors=True)
@@ -841,15 +853,18 @@ def main():
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
     cfg = read(CONFIG)['upstream']
+    state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
+    state.mkdir(parents=True, exist_ok=True)
     if args.install or args.publish:
         if args.install and not args.computer:
             p.error('--install needs --computer NAME')
         try:
-            return publish(cfg, args.publish) if args.publish else install(cfg, args.install, args.computer, args.dry_run)
+            if args.install:
+                return install(cfg, args.install, args.computer, args.dry_run)
+            publish(cfg, args.publish)
+            return record(state, args.publish)
         except Stop as error:
             sys.exit(str(error))
-    state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
-    state.mkdir(parents=True, exist_ok=True)
     report = {'startedAt': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
     with (state / 'weekly.lock').open('a') as lock:
         try:

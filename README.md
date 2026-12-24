@@ -149,7 +149,8 @@ published for other people's computers: a release on the patch remote, and on it
 (without what `.gitattributes` keeps back) and the `companion` branch. The one command in the README
 there runs `t3w release setup`, which installs, updates, repairs or goes back. The README, the install
 scripts and `kit` on `main` are edited there. `--publish JOB` publishes a `--quick` build once it is
-installed and works. Nothing is installed on our computers until `--install`. The skill installs without asking only with `upstream.release: true`;
+installed and works, or a build whose steps were run by hand: when its job has passed the checks and both trials, the
+next run does not build it again. Nothing is installed on our computers until `--install`. The skill installs without asking only with `upstream.release: true`;
 otherwise it reports the build and waits for a yes.
 
 A problem that can pass by itself is tried again after 1, 5 and 15 minutes: another process's Git lock, a

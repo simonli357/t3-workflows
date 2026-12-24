@@ -522,6 +522,21 @@ exit 0
         self.assertEqual(self.weekly()[0], 0)
         self.assertEqual(len(self.published), 2)
 
+    def test_a_build_published_by_hand_is_not_built_again_once_everything_passed(self):
+        self.weekly()
+        record = self.lab / 'state/weekly.json'
+        report = json.loads(record.read_text())
+        job, commits = Path(report['job']), report['passed'][-1]
+        for done, passed in ((weekly.PASSED[1:], False), (weekly.PASSED, True)):  # the checks on GitHub decide
+            record.unlink(missing_ok=True)
+            weekly.save(job / 'outputs/steps.json', {'commits': commits, 'done': dict.fromkeys(done),
+                                                     'report': {k: report[k] for k in ('target', 'commit', 'checks')}})
+            self.assertEqual(self.weekly('--publish', str(job))[0], 0)
+            self.assertEqual(record.exists(), passed)
+        self.assertEqual(self.state('weekly.json')['published'], True)
+        code, calls = self.weekly()
+        self.assertEqual((code, len(self.published), self.count(calls, 'vp ')), (0, 3, 0))
+
 
 class TimeLimitTests(unittest.TestCase):
     def test_a_step_out_of_time_says_so_and_takes_its_programs_along(self):
