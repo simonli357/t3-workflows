@@ -1,0 +1,70 @@
+# Upstream's check:changed of one commit, split over parallel jobs. weekly.py puts this folder on a branch of its own,
+# with the commit and its base in place of the @names@. A check may take 10 minutes and a job 12; weekly.py cancels
+# what is left after 15. When a share of the tests comes near that, add a share.
+name: checks
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [types, types ChatView, knip, i18n, rest, tests 1/5, tests 2/5, tests 3/5, tests 4/5, tests 5/5]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '@commit@'
+          fetch-depth: @depth@
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - name: Take the scripts of this branch
+        run: |
+          mkdir -p "$RUNNER_TEMP/checks" "$RUNNER_TEMP/results"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/checks"
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: ${{ matrix.part == 'rest' }}
+      - name: Name the test browser
+        id: browser
+        if: startsWith(matrix.part, 'tests')
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: chromium
+        if: startsWith(matrix.part, 'tests')
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ steps.browser.outputs.version }}
+      - name: Install the test browser
+        if: startsWith(matrix.part, 'tests') && steps.chromium.outputs.cache-hit != 'true'
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+      - name: Check
+        timeout-minutes: 10
+        env:
+          CHECK_PART: ${{ matrix.part }}
+          CHECK_CHANGED_TIMEOUT: '600'
+          # check:changed re-resolves without the lockfile to find unused dependency patches; with no cached registry
+          # metadata, newer releases' peer ranges fail it for reasons unrelated to us.
+          pnpm_config_strict_peer_dependencies: 'false'
+        run: |
+          export CHECK_VP="$(command -v vp)" CHECK_RESULTS="$RUNNER_TEMP/results" PATH="$RUNNER_TEMP/checks:$PATH"
+          node scripts/check-changed.ts @base@ --compact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/results/*.json
+            ${{ runner.temp }}/results/*.log
+          retention-days: 7
+          overwrite: true  # a second try of the failed jobs replaces their results

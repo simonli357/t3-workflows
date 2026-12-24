@@ -1,0 +1,22 @@
+{
+  "apps/server/src/auth/EnvironmentAuth.test.ts": 6,
+  "apps/server/src/git/GitManager.test.ts": 76,
+  "apps/server/src/mcp/McpHttpServer.test.ts": 8,
+  "apps/server/src/mcp/toolkits/project/handlers.test.ts": 19,
+  "apps/server/src/orchestration-v2/IdleCompaction.test.ts": 6,
+  "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts": 15,
+  "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts": 18,
+  "apps/server/src/orchestration-v2/runtimeLayer.test.ts": 10,
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts": 53,
+  "apps/server/src/provider/Drivers/AntigravityDriver.test.ts": 21,
+  "apps/server/src/provider/ProviderInstanceRegistry.test.ts": 15,
+  "apps/server/src/serverSettings.test.ts": 9,
+  "apps/server/src/usage/UsageService.test.ts": 10,
+  "apps/server/src/vcs/GitVcsDriver.test.ts": 48,
+  "apps/server/src/vcs/GitVcsDriverCore.test.ts": 64,
+  "apps/server/src/ws.test.ts": 18,
+  "apps/server/stories/RestartAndRecovery.story.ts": 14,
+  "apps/server/stories/SteeringAndStop.story.ts": 34,
+  "apps/web/src/components/ChatView.browser.test.tsx": 21,
+  "apps/web/src/components/Sidebar.browser.test.tsx": 20
+}

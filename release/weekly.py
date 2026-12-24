@@ -41,7 +41,8 @@ from release import GIB, carry_over as carry, clean_env, ledger, node26, read, r
 HERE = Path(__file__).resolve().parent
 TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
 CONFIG = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
-SLOW = 4 * 3600  # for one build or check: minutes on an idle computer, over an hour on a busy one
+SLOW = 4 * 3600  # for one build: minutes on an idle computer, over an hour on a busy one
+CHECKS = 15 * 60  # for all of upstream's checks together, from their start to their result
 WAITS = (60, 300, 900)  # seconds before each new try of a step that a passing problem stopped
 PASSING = re.compile(
     r"\.lock': File exists|cannot lock ref|moved during the run|EADDRINUSE|address already in use|"
@@ -58,6 +59,10 @@ class Stop(Exception):
 
 class Fault(Stop):
     """A failure that a new try cannot change, whatever its message says."""
+
+
+class Lost(Stop):
+    """A job on GitHub's machines that ended without the result of its check."""
 
 
 def log(message):
@@ -289,36 +294,110 @@ def rebase(src, parts, target, target_name, report):
     run(['node', HERE.parent / 'bin/check-private.mjs', src, f'{target}..HEAD'])
 
 
-def check(src, job, env, target, report):
-    """Upstream's checks of what our patches change. weekly-checks/vp keeps each check that passed on this commit."""
+def check(cfg, src, job, target, report):
+    """Upstream's checks of what our patches change, on GitHub's machines (weekly-checks/checks.yml), so that they
+    take as long on a busy computer as on an idle one. Their result is there within CHECKS seconds, always: a passing
+    problem is tried again only within that time, and a job that GitHub lost once."""
+    limit, lost = time.time() + CHECKS, False
+    while True:
+        try:
+            return check_once(cfg, src, job, target, report, limit)
+        except Stop as error:
+            repeat = isinstance(error, Lost) and not lost and time.time() + 360 < limit  # a job takes up to 6 minutes
+            lost = lost or isinstance(error, Lost)
+            passing = PASSING.search(str(error)) or 'was stopped: not finished' in str(error)
+            if isinstance(error, Fault) or not (repeat or passing and time.time() + 60 < limit):
+                raise Fault(str(error)) from error
+            log(f'{error}\nTrying again in 30 s')
+            report.setdefault('retries', []).append({'step': "Running upstream's checks", 'cause': str(error)[:1000]})
+            time.sleep(30)
+
+
+def check_once(cfg, src, job, target, report, limit):
+    """Start the checks of this commit, or go on with those that GitHub already has: wait while they run, and repeat
+    only the jobs that did not pass."""
+    repository, owner, address = owner_of(cfg)
+    env = as_owner(owner)
+    left = lambda most=300: max(20, min(most, limit - time.time()))
+    api = lambda path, *more: run(['gh', 'api', *more, f'repos/{repository}/{path}'], env=env, timeout=left(60))
+    state = '{id, status, conclusion, run_attempt, html_url}'
     folder = job / 'outputs/checks' / report['commit'][:12]
-    folder.mkdir(parents=True, exist_ok=True)
-    for record in folder.glob('*.json'):
-        if not read(record)['passed']:
-            record.unlink()
-    env = {**env, 'CHECK_CHANGED_TIMEOUT': str(SLOW), 'WEEKLY_CHECKS': str(folder), 'WEEKLY_VP': str(src / 'node_modules/.bin/vp'),
-           'PATH': os.pathsep.join([str(HERE / 'weekly-checks'), env['PATH']])}
-    command = ['node', 'scripts/check-changed.ts', target, '--compact']
-    if os.getloadavg()[0] > os.cpu_count():  # other work has the cores: more at a time only takes more memory
-        env = {'CHECK_CHANGED_CONCURRENCY': '1', 'VITEST_MAX_WORKERS': '3', **env}
-        # Lint and the type checker start a thread for each core they may use; lint has no other limit than this.
-        command = ['taskset', '-c', ','.join(str(core) for core in sorted(os.sched_getaffinity(0))[:4]), *command]
-    failure = None
-    try:
-        run(command, cwd=src, env=env, timeout=3 * SLOW)
-    except Stop as error:
-        failure = error
-    records = [read(record) for record in folder.glob('*.json')]
-    report['secondTry'] = sorted({name for r in records if r['passed'] for name in r['secondTry']})
+    pushed, results, branch = folder / 'pushed.json', folder / 'results', folder / 'branch'
+    shutil.rmtree(branch, ignore_errors=True)
+    (branch / '.github/workflows').mkdir(parents=True)
+    for name in ('vp', 'times.json'):
+        shutil.copy(HERE / 'weekly-checks' / name, branch)
+    workflow = (HERE / 'weekly-checks/checks.yml').read_text()
+    depth = 1 + int(run(['git', '-C', src, 'rev-list', '--count', f'{target}..{report["commit"]}']))
+    for name, value in (('commit', report['commit']), ('base', target), ('depth', depth)):
+        workflow = workflow.replace(f'@{name}@', str(value))
+    (branch / '.github/workflows/checks.yml').write_text(workflow)
+    git = lambda *a: run(['git', '-C', branch, '-c', f'user.name={owner}', '-c', f'user.email={address}', *a], timeout=left())
+    git('init', '--quiet')
+    git('add', '-A')
+    git('commit', '--quiet', '-m', f'ci: check {report["commit"][:12]}')
+    tree = git('rev-parse', 'HEAD^{tree}')
+
+    def newest(attempt=1):
+        """The run of the pushed commit; it appears some seconds after the push or the new try."""
+        while True:
+            found = json.loads(api(f'actions/runs?head_sha={read(pushed)["commit"]}', '--jq', f'[.workflow_runs[] | {state}]'))
+            if found and found[0]['run_attempt'] >= attempt:
+                return found[0]
+            if time.time() > limit:
+                raise Fault('GitHub did not start the checks. Is Actions still on, and are free minutes left?')
+            time.sleep(5)
+
+    if not pushed.exists() or read(pushed)['tree'] != tree:
+        # Not a branch: upstream's own workflows start for branches and tags.
+        run(['git', '-C', src, 'push', '--quiet', '--force', cfg['patchRemote'], f'{report["commit"]}:refs/checks/source'], timeout=left())
+        git('push', '--quiet', '--force', cfg['patchRemote'], 'HEAD:refs/heads/ci/checks')
+        save(pushed, {'tree': tree, 'commit': git('rev-parse', 'HEAD')})
+        found = newest()
+    else:
+        found = newest()
+        if found['status'] == 'completed' and found['conclusion'] != 'success':
+            api(f'actions/runs/{found["id"]}/rerun-failed-jobs', '-X', 'POST')
+            found = newest(found['run_attempt'] + 1)
+    log(f'The checks run at {found["html_url"]}')
+    while found['status'] != 'completed' and time.time() < limit - 45:  # the rest is for the cancellation
+        time.sleep(15)
+        try:
+            found = json.loads(api(f'actions/runs/{found["id"]}', '--jq', state))
+        except Stop as error:  # it goes on without us
+            log(str(error))
+    jobs = json.loads(api(f'actions/runs/{found["id"]}/jobs?per_page=100', '--jq', '[.jobs[] | {id, name, status, conclusion}]'))
+    if found['status'] != 'completed':
+        api(f'actions/runs/{found["id"]}/cancel', '-X', 'POST')
+        raise Fault(f'The checks were not finished after {CHECKS // 60} minutes: '
+                    + ', '.join(j['name'] for j in jobs if j['status'] != 'completed') + f'\n{found["html_url"]}')
+    shutil.rmtree(results, ignore_errors=True)
+    if int(api(f'actions/runs/{found["id"]}/artifacts', '--jq', '.total_count')):
+        run(['gh', 'run', 'download', found['id'], '-R', repository, '-D', results], env=env, timeout=left())
+    records = {file: read(file) for file in sorted(results.rglob('*.json'))}
+    report['checks'] = {'run': found['html_url'], 'slowest': max(records.values(), key=lambda r: r['seconds'], default={}).get('part')}
+    report['secondTry'] = sorted({name for r in records.values() if r['passed'] for name in r['secondTry']})
     if report['secondTry']:
         log('Failed once and passed when run again alone: ' + ', '.join(report['secondTry']))
-    if failed := [r for r in records if not r['passed']]:
-        # Tests had their second try already; another check can still have met a passing problem.
-        real = any(r['tests'] or not PASSING.search(r['cause']) for r in failed)
-        raise (Fault if real else Stop)("Upstream's checks failed. " + '\n'.join(
-            f"vp {r['check']}: {r['cause']}\nAll its output: {r['output']}" for r in failed))
-    if failure:
-        raise failure
+    report['notRun'] = sorted({name for r in records.values() for name in r['notRun']})
+    if report['notRun']:
+        log('Changed test files that vitest does not know: ' + ', '.join(report['notRun']))
+    if found['conclusion'] == 'success':
+        return
+    causes, kind = [], Stop
+    for file, r in records.items():
+        if not r['passed']:
+            # Tests had their second try already; another check can still have met a passing problem.
+            if r['part'].startswith('tests') or not PASSING.search(r['cause']):
+                kind = Fault
+            causes.append(f"{r['part']}: vp {r['check']}: {r['cause']}\nAll its output: {file.with_suffix('.log')}")
+    named = {r['part'] for r in records.values() if not r['passed']}
+    for j in jobs:
+        if j['conclusion'] != 'success' and j['name'] not in named:  # over its limit, or its machine was lost
+            kind = Fault if kind is Fault else Lost
+            notes = api(f'check-runs/{j["id"]}/annotations', '--jq', '.[] | select(.annotation_level == "failure") | .message')
+            causes.append(f"{j['name']}: {j['conclusion']}: {notes}")
+    raise kind(f"Upstream's checks failed, {found['html_url']}\n" + '\n'.join(causes))
 
 
 def build(steps, src, job, env, ver, release_tag):
@@ -566,6 +645,12 @@ def owner_of(cfg):
     return repository, owner, f'{owner}@users.noreply.github.com'
 
 
+def as_owner(owner):
+    """The environment in which gh works with that account, whichever one is active."""
+    token = subprocess.run(['gh', 'auth', 'token', '--user', owner], capture_output=True, text=True, check=True).stdout.strip()
+    return {**os.environ, 'GH_TOKEN': token}
+
+
 def publish(cfg, job):
     """The build in this job becomes the newest release; `main` gets today's companion and this package."""
     repository, owner, address = owner_of(cfg)
@@ -593,12 +678,12 @@ def publish(cfg, job):
         git('commit', '--quiet', '-m', f'chore: companion and t3w for T3 {ver}')
         run(['node', HERE.parent / 'bin/check-private.mjs', main, 'origin/main..HEAD'])
         git('push', '--quiet', 'origin', 'HEAD:main')
-    token = subprocess.run(['gh', 'auth', 'token', '--user', owner], capture_output=True, text=True, check=True).stdout.strip()
+    env = as_owner(owner)
     tag = 't3-' + ver.replace('+', '-')
-    if tag not in run(['gh', 'release', 'list', '-R', repository], env={**os.environ, 'GH_TOKEN': token}).split():
+    if tag not in run(['gh', 'release', 'list', '-R', repository], env=env).split():
         run(['gh', 'release', 'create', tag, *sorted(files.iterdir()), '-R', repository, '--target', 'main', '--latest',
              '--title', f'T3 {ver}', '--notes', 'Install or update with the command in the README.'],
-            env={**os.environ, 'GH_TOKEN': token}, timeout=7200)
+            env=env, timeout=7200)
     log(f'Published {ver} on {repository}')
 
 
@@ -688,10 +773,7 @@ def update(args, cfg, state, report):
         env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
                                          str(Path.home() / '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin']),
                    TMPDIR=str(job / 'tmp'), XDG_CACHE_HOME=str(job / 'cache'), npm_config_cache=str(job / 'cache/npm'),
-                   COREPACK_ENABLE_DOWNLOAD_PROMPT='0', CI='1',
-                   # check:changed re-resolves without the lockfile to find unused dependency patches; with no
-                   # cached registry metadata, newer releases' peer ranges fail it for reasons unrelated to us.
-                   pnpm_config_strict_peer_dependencies='false')
+                   COREPACK_ENABLE_DOWNLOAD_PROMPT='0', CI='1')
         (job / 'tmp').mkdir(exist_ok=True)
         steps('Installing packages', lambda: run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env, timeout=SLOW),
               src / 'node_modules')
@@ -702,11 +784,7 @@ def update(args, cfg, state, report):
             carry_over = job / 'outputs/carry-over.sql'
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
         if not args.quick:
-            # The web tests run in a browser; upstream's CI installs it the same way.
-            steps('Installing the test browser', lambda: run(
-                ['node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'],
-                cwd=src, env=env, timeout=SLOW))
-            steps("Running upstream's checks", lambda: check(src, job, env, target, report))
+            steps("Running upstream's checks", lambda: check(cfg, src, job, target, report))
         archives = build(steps, src, job, env, ver, base_release)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': report['commit'], 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
