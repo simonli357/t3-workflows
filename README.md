@@ -149,7 +149,7 @@ otherwise it reports the build and waits for a yes.
 
 A problem that can pass by itself is tried again after 1, 5 and 15 minutes: another process's Git lock, a
 dropped connection, a port in use, a step killed for lack of memory. A Git lock that no process has open is
-removed from the run's own worktree. Test files that fail are run once more, alone. `retries` and `secondTry` in
+removed from the run's own worktree. Test files that fail are run once more, alone and with more time. `retries` and `secondTry` in
 `weekly.json` name everything that needed another try. Each build and check has 4 hours. The type check needs the
 most memory: on 4 cores, which is what a busy computer gives it, 6 GB in memory and 4 GB in swap at the same time. A run
 under a memory limit needs about 10 GB for it, and says so when it is ended for its memory.
@@ -158,7 +158,7 @@ Any other failure stops the run: nothing is pushed or installed.
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the cause and the conflict diffs, and a critical
 desktop notification names the failing step, or each conflicting patch with its files, at most once a day for the
 same release. Start the same command again to go on: it takes the unfinished job again and, for the same commits,
-skips what finished there, down to each of upstream's checks (`outputs/steps.json`, and `outputs/checks` with the
+skips what finished there, down to each of upstream's checks and each test file that has passed (`outputs/steps.json`, and `outputs/checks` with the
 full output of every check). New commits start from the beginning, with the packages that job has.
 
 A run whose series and release already passed does nothing. `t3w release weekly --force`

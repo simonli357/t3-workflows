@@ -2,8 +2,9 @@
 """`vp` as upstream's check:changed calls it in a weekly run: weekly.py puts this folder first on its PATH.
 
 A check that passed on these commits is not run again when the run starts again. Tests get the time a busy
-computer needs. Test files that fail are run once more, alone; the run names the ones that needed it, and a
-file that fails twice fails the check. The output of every check stays beside its record."""
+computer needs. Test files that fail are run once more, alone and with more time; the run names the ones that
+needed it, and a file that fails twice fails the check. A new start then repeats only the files that have not
+passed on these commits. The output of every check stays beside its record."""
 import hashlib
 import json
 import os
@@ -14,9 +15,10 @@ import sys
 import time
 
 PATIENT = ['--browser.connectTimeout=600000', '--testTimeout=300000']  # browser projects start in 60 s, web tests end in 15 s
+ALONE = [PATIENT[0], '--testTimeout=1800000']  # upstream's largest Git test needs 6 minutes of a whole core on a busy computer
 args, vp = sys.argv[1:], os.environ['WEEKLY_VP']
 base = Path(os.environ['WEEKLY_CHECKS']) / hashlib.sha256('\0'.join(args).encode()).hexdigest()[:12]
-record, output, results = (base.with_suffix(end) for end in ('.json', '.log', '.tests'))
+record, output, results, kept = (base.with_suffix(end) for end in ('.json', '.log', '.tests', '.files'))
 env = {**os.environ, 'PATH': os.environ['PATH'].split(os.pathsep, 1)[1]}
 
 
@@ -25,10 +27,10 @@ def call(command, **extra):
         return subprocess.call([vp, *command], stdout=out, stderr=subprocess.STDOUT, env={**env, **extra})
 
 
-def test(command, **extra):
+def test(command, limits=PATIENT, **extra):
     """vitest's exit code and what it says about each file; a file it says nothing about did not run."""
     results.unlink(missing_ok=True)
-    code = call([*command, *PATIENT, '--reporter=default', '--reporter=json', f'--outputFile.json={results}'], **extra)
+    code = call([*command, *limits, '--reporter=default', '--reporter=json', f'--outputFile.json={results}'], **extra)
     files = json.loads(results.read_text())['testResults'] if results.exists() else []
     return code, {arg: file for arg in command for file in files if file['name'].endswith('/' + arg)}
 
@@ -41,22 +43,36 @@ def main():
     if record.exists() and json.loads(record.read_text())['passed']:
         print(f'Passed earlier in this job; its output is in {output}')
         return 0
-    output.unlink(missing_ok=True)
+    # What an earlier start on these commits found out about each test file.
+    first = not kept.exists()
+    known = {'passed': [], 'failed': [], 'again': []} if first else json.loads(kept.read_text())
+    if first:
+        output.unlink(missing_ok=True)
     started, again, cause = time.time(), [], ''
     if tests := args[:2] == ['test', 'run']:
-        code, files = test(args)
         named = [a for a in args if os.path.isfile(a)]
+        code, files = test(args) if first else (1, {})
         if code:
-            failed = [a for a in named if files.get(a) and not passed(files[a])]
-            again = [a for a in named if not passed(files.get(a))]
+            for name in filter(files.get, named):
+                known['passed' if passed(files[name]) else 'failed'].append(name)
+            again = [a for a in named if a not in known['passed']]
             # Each in a run of its own: together, files that load the whole app overload the browser again.
             alone = [[name] for name in again]
-            if not again or 'Unhandled Error' in output.read_text(errors='replace'):
+            if together := first and (not again or 'Unhandled Error' in output.read_text(errors='replace')):
                 again, alone = named, [named]  # vitest counts such an error against no file, so any of them may have it
-            runs = [test([a for a in args if a not in named or a in files], VITEST_MAX_WORKERS='1') for files in alone]
-            code, files = max(abs(code) for code, _ in runs), {name: file for _, found in runs for name, file in found.items()}
-            # Upstream passes --passWithNoTests, so a run that did not find the file ends without an error too.
-            code = code or int(any(not passed(files.get(name)) for name in failed))
+            known['again'] += [name for name in again if name not in known['again']]
+            code, files = 0, {}
+            for group in alone:
+                if not together:
+                    kept.write_text(json.dumps(known))
+                wrong, found = test([a for a in args if a not in named or a in group], ALONE, VITEST_MAX_WORKERS='1')
+                # Upstream passes --passWithNoTests, so a run that did not find the file ends without an error too.
+                wrong = abs(wrong) or int(any(name in known['failed'] and not passed(found.get(name)) for name in group))
+                code, files = max(code, wrong), {**files, **found}
+                if not wrong:
+                    known['passed'] += group
+            if not together:
+                kept.write_text(json.dumps(known))
         if code:
             for name in [a for a in again if not passed(files.get(a))] or again:
                 file = files.get(name, {'message': 'did not run', 'assertionResults': []})
@@ -69,7 +85,7 @@ def main():
     if code:
         cause += '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})'
         cause = re.sub(r'\x1b\[[0-9;]*m', '', cause)  # vitest's colours
-    record.write_text(json.dumps({'check': ' '.join(args[:3]), 'tests': tests, 'passed': not code, 'secondTry': again,
+    record.write_text(json.dumps({'check': ' '.join(args[:3]), 'tests': tests, 'passed': not code, 'secondTry': known['again'],
                                   'cause': cause, 'seconds': round(time.time() - started), 'output': str(output)}, indent=2))
     print(text, end='')
     return 1 if code else 0

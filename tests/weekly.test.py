@@ -323,7 +323,8 @@ exit 0
         code, calls = self.weekly()
         self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['b.browser.test.ts']))
         first, second = [c for c in calls if c.startswith('vp test run')]
-        self.assertIn('--browser.connectTimeout=600000', first)
+        self.assertIn('--browser.connectTimeout=600000 --testTimeout=300000', first)
+        self.assertIn('--browser.connectTimeout=600000 --testTimeout=1800000', second)
         self.assertNotIn(' a.test.ts', second)
 
     def test_a_long_name_pattern_is_not_taken_for_a_file(self):
@@ -362,15 +363,30 @@ exit 0
         self.assertEqual(self.count(calls, 'vp test run a.test.ts b.browser.test.ts'), 2)
 
     def test_a_test_that_fails_twice_stops_the_run(self):
-        self.plan([], {'a.test.ts': ['failed', 'failed', 'failed', 'failed']})
+        self.plan([], {'a.test.ts': ['failed', 'failed', 'failed']})
         code, calls = self.weekly()
         self.assertEqual((code, self.waits, self.count(calls, 'notify-send')), (1, [], 1))
         self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
         self.assertEqual(self.count(calls, 'vp run'), 0)
-        code, calls = self.weekly()  # goes on with the tests alone, and they still stop it
-        self.assertEqual((code, self.count(calls, 'vp check'), self.count(calls, 'vp test run')), (1, 0, 2))
+        code, calls = self.weekly()  # goes on with the file that failed alone, and it still stops the run
+        self.assertEqual((code, self.count(calls, 'vp check'), self.count(calls, 'vp test run')), (1, 0, 1))
+        self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
         code, calls = self.weekly()
-        self.assertEqual((code, self.count(calls, 'vp test run')), (0, 1))
+        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')], ['vp test run a.test.ts'])
+        self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['a.test.ts']))
+
+    def test_a_new_start_repeats_only_the_test_files_that_have_not_passed(self):
+        self.commit(self.ours, 'feat: third', {'c.test.ts': ''})
+        self.plan([], {'a.test.ts': ['failed', 'failed', 'not found'], 'b.browser.test.ts': ['failed', 'passed']})
+        code, calls = self.weekly()
+        self.assertEqual((code, len([c for c in calls if c.startswith('vp test run')])), (1, 3))
+        code, calls = self.weekly()  # a file that failed and is then not found has still not passed
+        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')], ['vp test run a.test.ts'])
+        self.assertEqual(code, 1)
+        self.assertNotIn('b.browser.test.ts', self.state('weekly-failed.json')['failure'])
+        self.commit(self.ours, 'fix: fourth', {'fourth.ts': ''})
+        code, calls = self.weekly()  # other commits: every file runs again
+        self.assertEqual((code, self.count(calls, 'vp test run a.test.ts b.browser.test.ts c.test.ts')), (0, 1))
 
     def test_a_check_that_fails_is_not_tried_again(self):
         self.plan([['vp check', 'error TS2322: wrong type', 1]], {})
