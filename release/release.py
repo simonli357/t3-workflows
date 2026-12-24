@@ -883,6 +883,9 @@ def activate(args, built, job, rehearsal):
         before = closed
         if not WINDOWS or args.isolated:
             save(state, {'protocol': 3, 'activeVersion': built['version']})
+        # At its start T3 removes every version installed over an hour ago, and this one is the way back.
+        if (previous / '.install-complete').exists():
+            os.utime(previous / '.install-complete')
         controller.start(target)
         result = health(args.port, built['version'], args.health_seconds, args.stall_ms, logs, controller.alive,
                         args.ready_seconds, unresponsive_seconds=args.unresponsive_seconds)

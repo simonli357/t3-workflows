@@ -1,11 +1,13 @@
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -317,7 +319,12 @@ class ReleaseTests(unittest.TestCase):
                         failures.append(False)
                         raise RuntimeError('Port is still occupied; no processes killed')
                     failures.append(False)
-                Server, answers = self.server(home, job, on_stop=on_stop)
+                old = home / 'runtime/versions/old/.install-complete'
+                old.parent.mkdir(parents=True, exist_ok=True); old.write_text('old'); os.utime(old, (0, 0))
+                def on_start(name):  # T3 itself removes the versions installed over an hour ago
+                    if name == 'new' and time.time() - old.stat().st_mtime > 3600:
+                        shutil.rmtree(old.parent)
+                Server, answers = self.server(home, job, on_start=on_start, on_stop=on_stop)
                 rehearsal = {'before': [[0, 'Other']] if case == 'ledger moved' else [[1, 'First']]}
                 with patch.object(release, 'Isolated', Server), answers, patch.object(
                         release, 'health', side_effect=[{}, RuntimeError('unhealthy'), {}]):
@@ -329,6 +336,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(Server.events, ['start old', 'stop', 'start new', 'stop', 'start old', 'stop'])
                     # The same commit can be released again.
                     self.assertFalse((home / 'runtime/versions/new').exists())
+                    self.assertTrue(old.exists())
                 else:
                     self.assertRegex(message, 'Release aborted before the switch; old is running: ')
                     # A stopped old server is started again; one that never stopped is left alone.
