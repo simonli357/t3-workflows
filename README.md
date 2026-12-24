@@ -128,7 +128,12 @@ series may keep its own branch. The run replays every series onto the new tag on
 time, so a conflict names its patch and branch, and every conflicting patch is listed.
 
 It then runs upstream's `check:changed` against the tag (lint, typecheck, knip and the tests beside
-every changed file, so our patches' own tests run too) and builds the Linux and Windows runtimes
+every changed file, so our patches' own tests run too) on GitHub's machines, in the private patch
+repository: ten parallel jobs, about 6 minutes from start to result however busy this computer is, and never more than
+15. `release/weekly-checks` holds the workflow and what each job does; the run pushes it to the branch `ci/checks`
+and the commit to `refs/checks/source`, where upstream's own workflows do not start. One run takes about 50 of the
+2,000 free Actions minutes a month. A check that no job names runs in the job `rest`. When a job comes near its
+limit, change how the work is split there. It then builds the Linux and Windows runtimes
 with upstream's release scripts, with the resource monitor from upstream's checked release
 archives. The Linux runtime starts in the trial sandbox on a snapshot of this computer's
 `state.sqlite`. The Windows one starts on the computer in `upstream.windows`, in a job there, on a
@@ -149,16 +154,15 @@ otherwise it reports the build and waits for a yes.
 
 A problem that can pass by itself is tried again after 1, 5 and 15 minutes: another process's Git lock, a
 dropped connection, a port in use, a step killed for lack of memory. A Git lock that no process has open is
-removed from the run's own worktree. Test files that fail are run once more, alone and with more time. `retries` and `secondTry` in
-`weekly.json` name everything that needed another try. Each build and check has 4 hours. The type check needs the
-most memory: on 4 cores, which is what a busy computer gives it, 6 GB in memory and 4 GB in swap at the same time. A run
-under a memory limit needs about 10 GB for it, and says so when it is ended for its memory.
+removed from the run's own worktree. Test files that fail are run once more, alone, and a job that GitHub loses is
+repeated once, both within the 15 minutes. `retries` and `secondTry` in
+`weekly.json` name everything that needed another try, and `notRun` the changed test files that vitest does not know. Each build has 4 hours. A run says so when it is ended for its memory.
 
 Any other failure stops the run: nothing is pushed or installed.
 `~/.local/state/t3-workflows/upstream/weekly-failed.json` holds the cause and the conflict diffs, and a critical
 desktop notification names the failing step, or each conflicting patch with its files, at most once a day for the
 same release. Start the same command again to go on: it takes the unfinished job again and, for the same commits,
-skips what finished there, down to each of upstream's checks and each test file that has passed (`outputs/steps.json`, and `outputs/checks` with the
+skips what finished there, down to each job of the checks that has passed (`outputs/steps.json`, and `outputs/checks` with the
 full output of every check). New commits start from the beginning, with the packages that job has.
 
 A run whose series and release already passed does nothing. `t3w release weekly --force`

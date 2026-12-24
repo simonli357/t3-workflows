@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""`vp` as upstream's check:changed calls it in a weekly run: weekly.py puts this folder first on its PATH.
+"""`vp` as upstream's check:changed calls it in one of the parallel jobs of checks.yml, which puts this folder
+first on its PATH. Every job starts the same check:changed; this runs only the calls of its own part (CHECK_PART)
+and lets the others pass at once. A call that no part names belongs to "rest", so a check that upstream adds is
+never left out. "tests 2/5" takes the second of five equal shares of the test files; times.json holds the measured
+seconds of the slow ones. They only decide how even the shares are, so an old number costs seconds, not a test.
+"types ChatView" checks HEAVY alone and "types" everything else: together they need more memory than GitHub's
+machines have, and a machine out of memory is lost without a word.
 
-A check that passed on these commits is not run again when the run starts again. Tests get the time a busy
-computer needs. Test files that fail are run once more, alone and with more time; the run names the ones that
-needed it, and a file that fails twice fails the check. A new start then repeats only the files that have not
-passed on these commits. The output of every check stays beside its record."""
+Test files that fail are run once more, alone; the record names the ones that needed it, and a file that fails
+twice fails the check. The record of each call and its output go to CHECK_RESULTS."""
 import hashlib
 import json
 import os
@@ -14,23 +18,61 @@ import subprocess
 import sys
 import time
 
-PATIENT = ['--browser.connectTimeout=600000', '--testTimeout=300000']  # browser projects start in 60 s, web tests end in 15 s
-ALONE = [PATIENT[0], '--testTimeout=1800000']  # upstream's largest Git test needs 6 minutes of a whole core on a busy computer
-args, vp = sys.argv[1:], os.environ['WEEKLY_VP']
-base = Path(os.environ['WEEKLY_CHECKS']) / hashlib.sha256('\0'.join(args).encode()).hexdigest()[:12]
-record, output, results, kept = (base.with_suffix(end) for end in ('.json', '.log', '.tests', '.files'))
+LIMITS = ['--browser.connectTimeout=120000', '--testTimeout=120000']  # upstream's 60 s and 15 s are for faster machines
+QUICK = 3  # seconds for a file that is not in times.json, most of them to load it
+HEAVY = 'apps/web/src/components/ChatView.tsx'  # 7 GB for this file, 4 GB for all others
+args, vp = sys.argv[1:], os.environ['CHECK_VP']
+part, _, share = os.environ['CHECK_PART'].partition(' ')
+base = Path(os.environ['CHECK_RESULTS']) / hashlib.sha256('\0'.join([os.environ['CHECK_PART'], *args]).encode()).hexdigest()[:12]
+record, output, results = (base.with_suffix(end) for end in ('.json', '.log', '.tests'))
 env = {**os.environ, 'PATH': os.environ['PATH'].split(os.pathsep, 1)[1]}
 
 
-def call(command, **extra):
+def part_of(call):
+    if call[:2] == ['test', 'run'] and '-t' not in call:
+        return 'tests'
+    return {('exec', 'effect-tsgo'): 'types', ('run', 'knip:check'): 'knip', ('run', 'i18n:check'): 'i18n'}.get(tuple(call[:2]), 'rest')
+
+
+def shared(files, share):
+    """The files of one share: each file, the slowest first, goes to the share that has the least to do."""
+    number, count = map(int, share.split('/'))
+    times = json.loads(Path(__file__).with_name('times.json').read_text())
+    shares = [[0, i, []] for i in range(count)]
+    for file in sorted(files, key=lambda f: (-times.get(f, QUICK), f)):
+        least = min(shares)
+        least[0] += times.get(file, QUICK)
+        least[2].append(file)
+    return shares[number - 1][2]
+
+
+def around(file, paths):
+    """These paths without that file: a folder that holds it is replaced by what is beside the file at each level.
+    No paths means the whole repository."""
+    result = []
+    for path in paths or ['']:
+        if path and not (file + '/').startswith(path + '/'):
+            result.append(path)
+            continue
+        while path != file:
+            held = '/'.join(file.split('/')[:path.count('/') + 2 if path else 1])
+            entries = subprocess.run(['git', 'ls-tree', '--name-only', '-z', 'HEAD', *([path + '/'] if path else [])],
+                                     capture_output=True, text=True, check=True).stdout.split('\0')
+            result += [entry for entry in entries if entry not in ('', held)]
+            path = held
+    return result
+
+
+def call(command):
     with output.open('ab') as out:
-        return subprocess.call([vp, *command], stdout=out, stderr=subprocess.STDOUT, env={**env, **extra})
+        return subprocess.call([vp, *command], stdout=out, stderr=subprocess.STDOUT, env=env)
 
 
-def test(command, limits=PATIENT, **extra):
-    """vitest's exit code and what it says about each file; a file it says nothing about did not run."""
+def test(command):
+    """vitest's exit code and what it says about each file. It says nothing about a file that no project of its
+    configuration takes, and upstream passes --passWithNoTests for those."""
     results.unlink(missing_ok=True)
-    code = call([*command, *limits, '--reporter=default', '--reporter=json', f'--outputFile.json={results}'], **extra)
+    code = call([*command, *LIMITS, '--reporter=default', '--reporter=json', f'--outputFile.json={results}'])
     files = json.loads(results.read_text())['testResults'] if results.exists() else []
     return code, {arg: file for arg in command for file in files if file['name'].endswith('/' + arg)}
 
@@ -40,55 +82,52 @@ def passed(file):
 
 
 def main():
-    if record.exists() and json.loads(record.read_text())['passed']:
-        print(f'Passed earlier in this job; its output is in {output}')
+    if part_of(args) != part:
         return 0
-    # What an earlier start on these commits found out about each test file.
-    first = not kept.exists()
-    known = {'passed': [], 'failed': [], 'again': []} if first else json.loads(kept.read_text())
-    if first:
-        output.unlink(missing_ok=True)
-    started, again, cause = time.time(), [], ''
-    if tests := args[:2] == ['test', 'run']:
+    started, again, silent, cause, times = time.time(), [], [], '', {}
+    if part == 'tests':
         named = [a for a in args if os.path.isfile(a)]
-        code, files = test(args) if first else (1, {})
+        mine = shared(named, share)
+        flags = [a for a in args if a not in named]
+        code, files = test([*flags, *mine]) if mine else (0, {})
+        times = {name: round((file['endTime'] - file['startTime']) / 1000, 1) for name, file in files.items()}
+        silent = [name for name in mine if name not in files]
         if code:
-            for name in filter(files.get, named):
-                known['passed' if passed(files[name]) else 'failed'].append(name)
-            again = [a for a in named if a not in known['passed']]
-            # Each in a run of its own: together, files that load the whole app overload the browser again.
-            alone = [[name] for name in again]
-            if together := first and (not again or 'Unhandled Error' in output.read_text(errors='replace')):
-                again, alone = named, [named]  # vitest counts such an error against no file, so any of them may have it
-            known['again'] += [name for name in again if name not in known['again']]
-            code, files = 0, {}
-            for group in alone:
-                if not together:
-                    kept.write_text(json.dumps(known))
-                wrong, found = test([a for a in args if a not in named or a in group], ALONE, VITEST_MAX_WORKERS='1')
-                # Upstream passes --passWithNoTests, so a run that did not find the file ends without an error too.
-                wrong = abs(wrong) or int(any(name in known['failed'] and not passed(found.get(name)) for name in group))
-                code, files = max(code, wrong), {**files, **found}
-                if not wrong:
-                    known['passed'] += group
-            if not together:
-                kept.write_text(json.dumps(known))
+            again = [name for name in mine if not passed(files.get(name))]
+            # vitest counts an error outside the tests against no file, so any of them may have it.
+            groups = [[name] for name in again] or [mine]
+            again, code = again or mine, 0
+            for group in groups:
+                wrong, found = test([*flags, *group])
+                files.update({name: found.get(name) for name in group})
+                code = code or abs(wrong) or int(any(name not in silent and not passed(found.get(name)) for name in group))
+            silent = [name for name in silent if not files.get(name)]
         if code:
             for name in [a for a in again if not passed(files.get(a))] or again:
-                file = files.get(name, {'message': 'did not run', 'assertionResults': []})
+                file = files.get(name) or {'message': 'did not run', 'assertionResults': []}
                 failed = [t for t in file['assertionResults'] if t['status'] == 'failed']
                 cause += f'{name}: ' + ('; '.join(f"{t['fullName']}: {''.join(t['failureMessages'])[:300]}" for t in failed[:5])
                                         or file['message'][:300] or 'an error outside its tests') + '\n'
+    elif part == 'types' and os.path.isfile(HEAVY):
+        flags = args[:max(i for i, a in enumerate(args) if a.startswith('--') or a == 'check') + 1]
+        paths = args[len(flags):]
+        others = around(HEAVY, paths)
+        if others == paths if share else not others:  # nothing that changed is in this part
+            return 0
+        code = call([*flags, *([HEAVY] if share else others)])
+    elif share:
+        return 0
     else:
         code = call(args)
-    text = output.read_text(errors='replace')
     if code:
-        cause += '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})'
-        cause = re.sub(r'\x1b\[[0-9;]*m', '', cause)  # vitest's colours
-    record.write_text(json.dumps({'check': ' '.join(args[:3]), 'tests': tests, 'passed': not code, 'secondTry': known['again'],
-                                  'cause': cause, 'seconds': round(time.time() - started), 'output': str(output)}, indent=2))
-    print(text, end='')
+        text = output.read_text(errors='replace')
+        cause = re.sub(r'\x1b\[[0-9;]*m', '', cause + '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})')
+        print(cause)
+    record.write_text(json.dumps({'part': os.environ['CHECK_PART'], 'check': ' '.join(args[:3]), 'passed': not code,
+                                  'secondTry': again, 'notRun': silent, 'cause': cause, 'seconds': round(time.time() - started),
+                                  'times': times}, indent=2))
     return 1 if code else 0
 
 
-sys.exit(main())
+if __name__ == '__main__':
+    sys.exit(main())

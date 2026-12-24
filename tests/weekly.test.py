@@ -99,7 +99,57 @@ def bundle(path, folder):
         lambda b: b.write(lab / 'monitor.exe', folder + '/resource-monitor/monitor.exe'))
     with (tarfile.open(path, 'w:gz') if path.suffix == '.gz' else zipfile.ZipFile(path, 'w')) as b:
         add(b)
-if call.startswith('gh api'):
+def github(again):
+    """Runs the pushed jobs one after the other, each with the real vp of the pushed branch."""
+    hub, ours = lab / 'github', lab / 'ours'
+    jobs = json.loads((hub / 'jobs').read_text()) if again else {}
+    for name, ref in (('branch', 'ci/checks'), ('src', 'refs/checks/source')):
+        subprocess.run(['rm', '-rf', hub / name])
+        (hub / name).mkdir(parents=True)
+        subprocess.run(f'git -C {ours} archive {ref} | tar -x -C {hub / name}', shell=True, check=True)
+    workflow = (hub / 'branch/.github/workflows/checks.yml').read_text()
+    (hub / 'workflow').write_text(workflow)
+    for i, part in enumerate(workflow.split('part: [')[1].split(']')[0].split(', ')):
+        if jobs.get(part) == 'success':
+            continue
+        global call
+        call, results = 'job ' + part, hub / f'results/results-{i}'
+        subprocess.run(['rm', '-rf', results])
+        if pop('faults', fault):
+            jobs[part] = 'failure'
+            continue
+        results.mkdir(parents=True)
+        env = {**os.environ, 'CHECK_PART': part, 'CHECK_RESULTS': str(results), 'CHECK_VP': str(lab / 'tools/vp'),
+               'PATH': f"{hub / 'branch'}:{os.environ['PATH']}"}
+        codes = [subprocess.call(['vp', *c], cwd=hub / 'src', env=env, stdout=subprocess.DEVNULL) for c in (
+            ['exec', 'effect-tsgo', 'vp', 'check', '--no-fmt'], ['run', 'new:check'],
+            ['test', 'run', *sorted(p.name for p in (hub / 'src').glob('*.test.ts'))])]
+        jobs[part] = 'failure' if any(codes) else 'success'
+    (hub / 'jobs').write_text(json.dumps(jobs))
+if me == 'gh' and '/actions/runs' in call or 'check-runs' in call:
+    said, hub = sys.stdout, lab / 'github'
+    sys.stdout = sys.stderr
+    if 'head_sha=' in call or 'rerun-failed-jobs' in call:
+        sha = call.split('head_sha=')[1].split()[0] if 'head_sha=' in call else (hub / 'sha').read_text()
+        new = not (hub / 'sha').exists() or (hub / 'sha').read_text() != sha
+        if new or 'rerun' in call:
+            asked = call
+            github(not new)
+            call = asked
+            (hub / 'sha').write_text(sha)
+            (hub / 'attempt').write_text(str(1 if new else int((hub / 'attempt').read_text()) + 1))
+    jobs = json.loads((hub / 'jobs').read_text())
+    run = {'id': 7, 'status': 'in_progress' if (lab / 'slow').exists() else 'completed', 'html_url': 'https://github.example/7',
+           'conclusion': 'success' if set(jobs.values()) == {'success'} else 'failure', 'run_attempt': int((hub / 'attempt').read_text())}
+    sys.stdout = said
+    print('The runner has received a shutdown signal' if 'check-runs' in call else
+          json.dumps([{'id': 1, 'name': n, 'status': run['status'], 'conclusion': c} for n, c in jobs.items()]) if '/jobs' in call else
+          len(list((hub / 'results').iterdir())) if '/artifacts' in call else json.dumps([run] if 'head_sha=' in call else run))
+elif call.startswith('gh run download'):
+    subprocess.run(['cp', '-r', lab / 'github/results', option('-D')], check=True)
+elif call.startswith('gh auth'):
+    print('token')
+elif call.startswith('gh api'):
     print('v0.1.2')
 elif call.startswith('gh release download'):
     out = Path(option('-D'))
@@ -118,18 +168,13 @@ elif me == 'pnpm':
     Path('node_modules/.bin').mkdir(parents=True, exist_ok=True)
     Path('node_modules/.bin/vp').unlink(missing_ok=True)
     Path('node_modules/.bin/vp').symlink_to(lab / 'tools/vp')
-elif 'check-changed.ts' in call:
-    (lab / 'cores').write_text(str(len(os.sched_getaffinity(0))))
-    codes = [subprocess.call(['vp', *c]) for c in (
-        ['check', '--no-fmt'], ['test', 'run', *sorted(str(p) for p in Path().glob('*.test.ts'))])]
-    sys.exit(any(codes))
 elif call.startswith('vp test run'):
     results = []
     for name in [a for a in args if a.endswith('.test.ts')]:
         status = pop('tests', lambda t: t[name].pop(0) if t.get(name) else 'passed')
         if status == 'not found':
             continue
-        results.append({'name': os.path.abspath(name), 'status': status, 'message': '',
+        results.append({'name': os.path.abspath(name), 'startTime': 0, 'endTime': 1000, 'status': status, 'message': '',
                         'assertionResults': [{'status': status, 'fullName': 'it works', 'failureMessages': [chr(27) + '[31mError' + chr(27) + '[39m: ' + status]}]})
     Path(next(a.split('=', 1)[1] for a in args if a.startswith('--outputFile.json='))).write_text(json.dumps({'testResults': results}))
     sys.exit(any(r['status'] == 'failed' for r in results))
@@ -288,7 +333,7 @@ exit 0
                    ['ssh -o', OFFLINE, 2]], {})
         code, calls = self.weekly()
         self.assertEqual((code, self.waits, self.count(calls, 'notify-send')), (0, [60, 60, 60, 300], 0))
-        self.assertEqual(self.count(calls, 'check-changed.ts'), 1)
+        self.assertEqual(self.count(calls, 'gh run download'), 1)
 
     def test_a_late_failure_goes_on_after_the_last_finished_step(self):
         self.plan([['ssh -o', OFFLINE, 8]], {})
@@ -303,7 +348,7 @@ exit 0
         self.assertEqual(code, 0)
         self.assertEqual((source / 'first.ts').read_text(), '')
         for calls in (second, third):
-            for part in ('workenv', 'pnpm', 'check-changed.ts', 'vp ', 'build-', 'smoke-', 'gh release'):
+            for part in ('workenv', 'pnpm', 'actions/runs', 'vp ', 'build-', 'smoke-', 'gh release'):
                 self.assertEqual(self.count([c for c in calls if not c.startswith('ssh')], part), 0, part)
         self.assertEqual(self.state('weekly.json')['job'], str(source.parent))
         self.assertFalse((self.lab / 'state/weekly-failed.json').exists())
@@ -315,84 +360,125 @@ exit 0
         self.commit(self.ours, 'fix: third', {'third.ts': ''})
         code, calls = self.weekly()
         self.assertEqual((code, self.count([c for c in calls if not c.startswith('ssh')], 'workenv job')), (0, 0))
-        for part in ('check-changed.ts', 'vp check', 'vp run --filter t3 build', 'smoke-'):
+        for part in ('gh run download', 'effect-tsgo', 'vp run --filter t3 build', 'smoke-'):
             self.assertEqual(self.count(calls, part), 1, part)
+
+    def files_tested(self, calls):
+        return [c.split(' --')[0].removeprefix('vp test run ') for c in calls if c.startswith('vp test run')]
+
+    def test_the_checks_run_on_github_with_the_commit_and_its_base(self):
+        code, calls = self.weekly()
+        self.assertEqual((code, sorted(self.files_tested(calls))), (0, ['a.test.ts', 'b.browser.test.ts']))
+        for part in ('vp exec effect-tsgo vp check', 'vp run new:check'):  # each by one job, also one that no part names
+            self.assertEqual(self.count(calls, part), 1, part)
+        git = lambda *a: subprocess.run(['git', '-C', self.ours, *a], capture_output=True, text=True, check=True).stdout.strip()
+        workflow = (self.lab / 'github/workflow').read_text()
+        commit = self.state('weekly.json')['commit']
+        self.assertEqual(git('rev-parse', 'refs/checks/source'), commit)
+        self.assertIn(f"ref: '{commit}'\n          fetch-depth: 3\n", workflow)
+        self.assertIn(f"check-changed.ts {git('rev-parse', commit + '~2')} --compact", workflow)
+        self.assertEqual(self.state('weekly.json')['checks']['run'], 'https://github.example/7')
+
+    def test_every_job_has_a_limit_that_leaves_time_for_the_result(self):
+        workflow = (Path(weekly.__file__).parent / 'weekly-checks/checks.yml').read_text()
+        limits = [int(line.split(':')[1]) for line in workflow.splitlines() if 'timeout-minutes:' in line]
+        self.assertEqual((limits, weekly.CHECKS), ([12, 10], 15 * 60))
 
     def test_a_test_that_passes_alone_is_named(self):
         self.plan([], {'b.browser.test.ts': ['failed']})
         code, calls = self.weekly()
         self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['b.browser.test.ts']))
-        first, second = [c for c in calls if c.startswith('vp test run')]
-        self.assertIn('--browser.connectTimeout=600000 --testTimeout=300000', first)
-        self.assertIn('--browser.connectTimeout=600000 --testTimeout=1800000', second)
-        self.assertNotIn(' a.test.ts', second)
+        self.assertEqual(self.files_tested(calls).count('b.browser.test.ts'), 2)
 
-    def test_a_long_name_pattern_is_not_taken_for_a_file(self):
-        self.plan([], {'a.test.ts': ['failed']})
-        checks = self.lab / 'checks'
-        checks.mkdir()
-        env = {**os.environ, 'WEEKLY_CHECKS': str(checks), 'WEEKLY_VP': str(self.lab / 'tools/vp'), 'PATH': 'unused:' + os.environ['PATH']}
-        done = subprocess.run([Path(weekly.__file__).parent / 'weekly-checks/vp', 'test', 'run', 'a.test.ts', '-t', 'compiles x$|' * 500],
-                              cwd=self.up, env=env, capture_output=True, text=True)
-        self.assertEqual((done.returncode, done.stderr), (0, ''))
-        self.assertEqual(json.loads(next(checks.glob('*.json')).read_text())['secondTry'], ['a.test.ts'])
+    def shim(self, part, args, files, times):
+        """What one job of the checks calls in a repository with these files."""
+        source, checks, results = self.lab / 'source', self.lab / 'checks', self.lab / 'results'
+        if not source.exists():
+            self.commit(source, 'feat: files', {name: '' for name in files})
+        for folder in (checks, results):
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
+        shutil.copy(Path(weekly.__file__).parent / 'weekly-checks/vp', checks)
+        (checks / 'times.json').write_text(json.dumps(times))
+        (self.lab / 'calls').write_text('')
+        env = {**os.environ, 'CHECK_PART': part, 'CHECK_RESULTS': str(results), 'CHECK_VP': str(self.lab / 'tools/vp'),
+               'PATH': 'unused:' + os.environ['PATH']}
+        done = subprocess.run([checks / 'vp', *args], cwd=source, env=env, capture_output=True, text=True)
+        return done, (self.lab / 'calls').read_text().splitlines()
 
-    def test_each_failed_file_runs_again_in_a_run_of_its_own(self):
-        self.commit(self.ours, 'feat: third', {'c.test.ts': ''})
-        self.plan([], {'a.test.ts': ['failed'], 'b.browser.test.ts': ['failed', 'failed']})
-        code, calls = self.weekly()
-        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')],
-                         ['vp test run a.test.ts b.browser.test.ts c.test.ts', 'vp test run a.test.ts', 'vp test run b.browser.test.ts'])
-        failure = self.state('weekly-failed.json')['failure']
-        self.assertEqual(code, 1)
-        self.assertIn('b.browser.test.ts: it works', failure)
-        self.assertNotIn('a.test.ts: it works', failure)
+    def test_the_shares_hold_every_test_file_once_and_take_about_as_long(self):
+        files = [f'{letter}.test.ts' for letter in 'abcdefg']
+        shares = [self.files_tested(self.shim(f'tests {i}/3', ['test', 'run', *files], files, {'c.test.ts': 9, 'f.test.ts': 8})[1])[0].split()
+                  for i in (1, 2, 3)]
+        self.assertEqual(sorted(sum(shares, [])), files)
+        self.assertEqual([shares[0], shares[1], len(shares[2])], [['c.test.ts', 'g.test.ts'], ['f.test.ts', 'e.test.ts'], 3])
+
+    def test_the_file_that_needs_most_memory_is_checked_alone(self):
+        heavy = 'apps/web/src/components/ChatView.tsx'
+        files = [heavy, 'apps/web/src/components/Menu.tsx', 'apps/web/src/main.ts', 'apps/server/a.ts', 'package.json']
+        check, name = ['exec', 'effect-tsgo', 'vp', 'check', '--no-fmt'], 'vp exec effect-tsgo vp check --no-fmt '
+        for paths, others in (([], 'package.json apps/server apps/web/src/main.ts apps/web/src/components/Menu.tsx'),
+                              (['apps/server', 'apps/web/src'], 'apps/server apps/web/src/main.ts apps/web/src/components/Menu.tsx')):
+            self.assertEqual(self.shim('types', [*check, *paths], files, {})[1], [name + others])
+            self.assertEqual(self.shim('types ChatView', [*check, *paths], files, {})[1], [name + heavy])
+        self.assertEqual(self.shim('types ChatView', [*check, 'apps/server'], files, {})[1], [])
+        self.assertEqual(self.shim('types', [*check, 'apps/server'], files, {})[1], [name + 'apps/server'])
 
     def test_a_failed_file_that_the_second_run_does_not_find_has_not_passed(self):
-        self.plan([], {'a.test.ts': ['failed', 'not found'], 'b.browser.test.ts': ['failed', 'passed']})
-        code, calls = self.weekly()
-        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')],
-                         ['vp test run a.test.ts b.browser.test.ts', 'vp test run a.test.ts', 'vp test run b.browser.test.ts'])
+        self.plan([], {'a.test.ts': ['failed', 'not found']})
+        code, _ = self.weekly()
         self.assertEqual(code, 1)
         self.assertIn('a.test.ts: did not run', self.state('weekly-failed.json')['failure'])
 
-    def test_an_error_outside_the_tests_runs_all_of_them_again(self):
-        self.plan([['vp test run', 'Unhandled Error: Failed to connect to the browser session "x"', 1]], {})
-        code, calls = self.weekly()
-        self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['a.test.ts', 'b.browser.test.ts']))
-        self.assertEqual(self.count(calls, 'vp test run a.test.ts b.browser.test.ts'), 2)
+    def test_a_file_that_vitest_does_not_know_is_named(self):
+        self.plan([], {'a.test.ts': ['not found']})
+        self.assertEqual((self.weekly()[0], self.state('weekly.json')['notRun']), (0, ['a.test.ts']))
 
-    def test_a_test_that_fails_twice_stops_the_run(self):
-        self.plan([], {'a.test.ts': ['failed', 'failed', 'failed']})
+    def test_an_error_outside_the_tests_runs_all_of_them_again(self):
+        self.plan([['vp test run a.test.ts', 'Unhandled Error: Failed to connect to the browser session "x"', 1]], {})
         code, calls = self.weekly()
-        self.assertEqual((code, self.waits, self.count(calls, 'notify-send')), (1, [], 1))
-        self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
-        self.assertEqual(self.count(calls, 'vp run'), 0)
-        code, calls = self.weekly()  # goes on with the file that failed alone, and it still stops the run
-        self.assertEqual((code, self.count(calls, 'vp check'), self.count(calls, 'vp test run')), (1, 0, 1))
-        self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
-        code, calls = self.weekly()
-        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')], ['vp test run a.test.ts'])
         self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['a.test.ts']))
 
-    def test_a_new_start_repeats_only_the_test_files_that_have_not_passed(self):
-        self.commit(self.ours, 'feat: third', {'c.test.ts': ''})
-        self.plan([], {'a.test.ts': ['failed', 'failed', 'not found'], 'b.browser.test.ts': ['failed', 'passed']})
+    def test_a_new_start_repeats_only_the_jobs_that_have_not_passed(self):
+        self.plan([], {'a.test.ts': ['failed', 'failed', 'failed', 'failed']})
         code, calls = self.weekly()
-        self.assertEqual((code, len([c for c in calls if c.startswith('vp test run')])), (1, 3))
-        code, calls = self.weekly()  # a file that failed and is then not found has still not passed
-        self.assertEqual([c.split(' --')[0] for c in calls if c.startswith('vp test run')], ['vp test run a.test.ts'])
-        self.assertEqual(code, 1)
-        self.assertNotIn('b.browser.test.ts', self.state('weekly-failed.json')['failure'])
-        self.commit(self.ours, 'fix: fourth', {'fourth.ts': ''})
-        code, calls = self.weekly()  # other commits: every file runs again
-        self.assertEqual((code, self.count(calls, 'vp test run a.test.ts b.browser.test.ts c.test.ts')), (0, 1))
+        self.assertEqual((code, self.waits, self.count(calls, 'notify-send'), self.count(calls, 'vp run --filter')), (1, [], 1, 0))
+        failure = self.state('weekly-failed.json')['failure']
+        self.assertIn('a.test.ts: it works: Error: failed', failure)
+        self.assertIn('https://github.example/7', failure)
+        code, calls = self.weekly()  # it still stops the run
+        self.assertEqual((code, self.count(calls, 'effect-tsgo'), self.files_tested(calls)), (1, 0, ['a.test.ts'] * 2))
+        self.commit(self.ours, 'fix: third', {'third.ts': ''})
+        code, calls = self.weekly()  # other commits: everything runs again
+        self.assertEqual((code, len(self.files_tested(calls))), (0, 2))
 
     def test_a_check_that_fails_is_not_tried_again(self):
-        self.plan([['vp check', 'error TS2322: wrong type', 1]], {})
+        self.plan([['effect-tsgo', 'error TS2322: wrong type', 1]], {})
         code, _ = self.weekly()
         self.assertEqual((code, self.waits), (1, []))
         self.assertIn('TS2322', self.state('weekly-failed.json')['failure'])
+
+    def test_a_job_that_github_lost_is_repeated_once(self):
+        self.plan([['job types', 'x', 1]], {})
+        code, calls = self.weekly()
+        self.assertEqual((code, self.waits, len(self.files_tested(calls))), (0, [30], 2))
+
+    def test_a_job_that_github_lost_twice_stops_the_run(self):
+        self.plan([['job knip', 'x', 2]], {})
+        code, _ = self.weekly()
+        self.assertEqual((code, self.waits), (1, [30]))
+        self.assertIn('knip: failure: The runner has received a shutdown signal', self.state('weekly-failed.json')['failure'])
+
+    def test_checks_over_the_limit_are_cancelled_and_named(self):
+        (self.lab / 'slow').touch()
+        with patch.object(weekly, 'CHECKS', 40):
+            code, calls = self.weekly()
+        self.assertEqual((code, self.waits, self.count(calls, 'actions/runs/7/cancel')), (1, [], 1))
+        self.assertIn('not finished after', self.state('weekly-failed.json')['failure'])
+        self.assertIn('knip', self.state('weekly-failed.json')['failure'])
+        (self.lab / 'slow').unlink()
+        code, calls = self.weekly()  # they had passed after all
+        self.assertEqual((code, self.files_tested(calls)), (0, []))
 
     def test_the_archive_check_gets_its_own_port_and_more_time(self):
         self.weekly()
@@ -420,12 +506,7 @@ exit 0
         for part in ('--platform win', 'smoke-', 'windows_check'):
             self.assertEqual(self.count(calls, part), 0, part)
         code, calls = self.weekly()  # with the cause gone it goes on with the packages, not with the checks
-        self.assertEqual((code, self.count(calls, 'check-changed.ts'), len(self.published)), (0, 0, 1))
-
-    def test_the_checks_leave_a_busy_computer_most_of_its_cores(self):
-        with patch.object(weekly.os, 'getloadavg', lambda: (1000, 1000, 1000)):
-            self.weekly()
-        self.assertLessEqual(int((self.lab / 'cores').read_text()), 4)
+        self.assertEqual((code, self.count(calls, 'actions/runs'), len(self.published)), (0, 0, 1))
 
     def test_a_taken_port_is_a_passing_problem(self):
         self.plan([['smoke-cli-archive', 'Error: listen EADDRINUSE: address already in use 127.0.0.1:47700', 1]], {})
