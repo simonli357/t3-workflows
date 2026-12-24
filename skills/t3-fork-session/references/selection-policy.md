@@ -48,9 +48,11 @@ more can add 15 minutes to the wait for a reset.
 
 The table gives a model and effort for the scores. Each account's limits are
 projected to the job's end (learned costs, every working session on the login,
-outside use). Of accounts lasting the job, the one furthest behind its daily
-goal (its Fable goal on its Fable limit) leads; close ones on the same side
-follow the order. Only a
+outside use). The account furthest behind its daily goal (its Fable goal on its
+Fable limit) leads; close ones on the same side follow the order. One that will
+run out before the job ends takes part while it carries a real start (an hour,
+two points): its workers then move to another account. That needs "Switch worker
+accounts after a usage limit" on and no named account. Only a
 used-up window, a provider rejection or a hard cap stops an account. Fitting
 nowhere, a start waits for a reset within 30 minutes (45 at stakes 8+), else
 takes the nearest rung that fits (two at most), else the fallback, else the
