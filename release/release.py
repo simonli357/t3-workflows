@@ -844,6 +844,12 @@ def ensure_running(controller, port, seconds):
         time.sleep(1)
 
 
+def clock_time(text):
+    """HH:MM as seconds since midnight."""
+    at = time.strptime(text, '%H:%M')
+    return at.tm_hour * 3600 + at.tm_min * 60
+
+
 def activate(args, built, job, rehearsal):
     home = Path(args.home).resolve()
     db = live_database(args, home)
@@ -875,6 +881,12 @@ def activate(args, built, job, rehearsal):
         if args.isolated:
             controller.start(previous)
             health(args.port, previous_version, 1, args.stall_ms, {}, controller.alive, args.ready_seconds)
+        if args.switch_at is not None:
+            now = time.localtime()
+            wait = args.switch_at - (now.tm_hour * 3600 + now.tm_min * 60 + now.tm_sec)
+            if wait > 0:
+                print(f'Ready; switching in {wait} s', flush=True)
+                time.sleep(wait)
         controller.stop()
         # Recheck after shutdown, before any new code has touched the live database.
         closed = fingerprint(db)
@@ -995,6 +1007,7 @@ def parser():
     p.add_argument('--node-version', help='Override the Node release the source pins')
     p.add_argument('--port', type=int, default=3773)
     p.add_argument('--migration-seconds', type=float, default=60)
+    p.add_argument('--switch-at', type=clock_time, metavar='HH:MM', help='Prepare now, but stop the running version only at this time today')
     p.add_argument('--ready-seconds', type=float, default=900, help='Startup budget including 30 seconds of responsive descriptor and web probes')
     p.add_argument('--health-seconds', type=float, default=120)
     p.add_argument('--stall-ms', type=float, default=2000, help='Per-probe HTTP timeout; slower probes and event-loop stalls are counted')

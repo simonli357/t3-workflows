@@ -345,6 +345,18 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(release.read(state)['activeVersion'], 'old')
                 self.assertFalse((home / 'runtime/t3w-deploy/release-in-progress.json').exists())
 
+    def test_a_set_time_holds_the_switch_until_then_and_a_past_one_does_not(self):
+        for clock, waited in [((11, 58, 30), 90), ((12, 5, 0), 0)]:
+            with self.subTest(clock=clock), tempfile.TemporaryDirectory() as folder, self.clock() as now:
+                home, job, args, built = self.activation(folder, [[1, 'First']], ['--isolated', '--switch-at', '12:00'])
+                release.save(home / 'runtime/service-state.json', {'protocol': 3, 'activeVersion': 'old'})
+                stops = []
+                Server, answers = self.server(home, job, on_stop=lambda name: stops.append((name, now[0])))
+                with patch.object(release, 'Isolated', Server), answers, patch.object(release, 'health', return_value={}), patch.object(
+                        release.time, 'localtime', return_value=time.struct_time((2026, 1, 2, *clock, 4, 2, 0))):
+                    self.assertEqual(release.activate(args, built, job, {'before': [[1, 'First']]})['status'], 'healthy')
+                self.assertEqual(stops[0], ('old', waited))
+
     def windows_desktop(self, folder, wanted):
         """The real Windows controller with PowerShell and the desktop process replaced by `desktop`."""
         home, job, args, built = self.activation(folder, wanted, ['--desktop', str(Path(folder) / 'app/T3.exe'), '--close-seconds', '5'])

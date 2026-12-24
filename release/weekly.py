@@ -576,7 +576,7 @@ def windows(computer, archive, ver, report, carry_over):
         raise Stop(f'The Windows runtime did not start on {host} (job {root}):\n' + out[-1500:])
 
 
-def install(cfg, job, names, dry_run):
+def install(cfg, job, names, dry_run, switch_at=None):
     """Release the build a passed run left in its job on the named computers."""
     if unknown := set(names) - {c['name'] for c in cfg['computers']}:
         raise Stop(f'Not in upstream.computers: {", ".join(sorted(unknown))}')
@@ -589,13 +589,14 @@ def install(cfg, job, names, dry_run):
     if missing := [str(f) for f in (*archives.values(), *runtimes.values()) if not f.exists()]:
         raise Stop('The job has no complete checked build; missing ' + ', '.join(missing))
     release({**cfg, 'computers': [c for c in cfg['computers'] if c['name'] in names]},
-            archives, runtimes, dry_run, {'job': str(job)})
+            archives, runtimes, dry_run, {'job': str(job)}, switch_at)
     log(f'Installed {ver} on {", ".join(names)}' if not dry_run else 'Dry run passed')
 
 
-def release(cfg, archives, runtimes, dry_run, report):
+def release(cfg, archives, runtimes, dry_run, report, switch_at=None):
     """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
-    extra = ['--ready-seconds', str(READY_SECONDS), *(['--dry-run'] if dry_run else [])]
+    extra = ['--ready-seconds', str(READY_SECONDS), *(['--dry-run'] if dry_run else []),
+             *(['--switch-at', switch_at] if switch_at else [])]
     report['release'] = []
     for computer in cfg['computers']:
         name = computer['name']
@@ -849,6 +850,7 @@ def main():
                    help='Only build: for our own small, already tested change on the release that last passed in full')
     p.add_argument('--install', type=Path, metavar='JOB', help='Release the checked build in this job instead of building')
     p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
+    p.add_argument('--switch-at', metavar='HH:MM', help='With --install: copy and prepare now, restart T3 at this time today')
     p.add_argument('--publish', type=Path, metavar='JOB', help='Only publish the build in this job for other people')
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
@@ -860,7 +862,7 @@ def main():
             p.error('--install needs --computer NAME')
         try:
             if args.install:
-                return install(cfg, args.install, args.computer, args.dry_run)
+                return install(cfg, args.install, args.computer, args.dry_run, args.switch_at)
             publish(cfg, args.publish)
             return record(state, args.publish)
         except Stop as error:
