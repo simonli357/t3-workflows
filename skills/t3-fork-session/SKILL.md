@@ -67,13 +67,17 @@ If this session has no companion tools, call one from a shell with
    a draft only the user sends is 2.
 
    The server picks account, model and effort. Pin one only when the
-   user named it for this worker. A choice the user gave for several workers
+   user named it for this worker: the worker gets exactly that, or nothing starts
+   and `reason` says why. A choice the user gave for several workers
    ("use HOME from now on") ends 24 hours after he gave it: then stop pinning,
    see [selection-policy.md](references/selection-policy.md). A fork keeps its
    source's account and model.
-3. **Computer.** Do not choose one. Omit `environmentId` and give your own
-   computer's `projectId`: the server picks the computer with the most room
-   that has the project, and the result names it in `computer`. Give
+3. **Project and computer.** Leave `projectId` out unless the work belongs to
+   another project: the worker starts in your own, found by its repository on
+   another computer. When it does belong to another one, give that project's ID
+   from `t3_project_list`; `differentProject` in the result then names both. Do
+   not choose a computer. Omit `environmentId`: the server picks the one with the
+   most room that has the project, and the result names it in `computer`. Give
    `environmentId` (an ID or label) only when the user named a computer or the
    work needs one, for its data or its hardware. When a start or fork would
    land on a computer short of room (under the minimum, a session killed there
@@ -108,7 +112,6 @@ no owner ID or mode fields. The example is a fix across components, for review.
 {
   "assignmentId": "stable-assignment-id",
   "threadId": "stable-destination-thread-id",
-  "projectId": "this-computers-project-id",
   "title": "c344_camera",
   "prompt": "complete assignment text",
   "difficulty": 7,
@@ -121,9 +124,9 @@ no owner ID or mode fields. The example is a fix across components, for review.
 [selection-policy.md](references/selection-policy.md).
 
 **Fork:** call `t3_worker_spawn` with the source session. The fork keeps the
-source's account, model, conversation, branch and worktree, and runs on the
-source's computer (`environment`, a label or ID, when it is not yours). There
-are no prepared bases.
+source's project, account, model, conversation, branch and worktree, and runs on
+the source's computer (`environment`, a label or ID, when it is not yours). Other
+ones named with it are refused. There are no prepared bases.
 
 ```json
 {
