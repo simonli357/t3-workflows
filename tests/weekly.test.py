@@ -99,9 +99,16 @@ def bundle(path, folder):
         lambda b: b.write(lab / 'monitor.exe', folder + '/resource-monitor/monitor.exe'))
     with (tarfile.open(path, 'w:gz') if path.suffix == '.gz' else zipfile.ZipFile(path, 'w')) as b:
         add(b)
+def check_changed(src, env):
+    return any([subprocess.call(['vp', *c], cwd=src, env=env, stdout=subprocess.DEVNULL) for c in (
+        ['exec', 'effect-tsgo', 'vp', 'check', '--no-fmt'], ['run', 'new:check'],
+        ['test', 'run', *sorted(p.name for p in Path(src).glob('*.test.ts'))])])
 def github(again):
     """Runs the pushed jobs one after the other, each with the real vp of the pushed branch."""
     hub, ours = lab / 'github', lab / 'ours'
+    if (lab / 'refused').exists():
+        hub.mkdir(exist_ok=True)
+        return (hub / 'jobs').write_text(json.dumps({'types': 'failure', 'knip': 'failure'}))
     jobs = json.loads((hub / 'jobs').read_text()) if again else {}
     for name, ref in (('branch', 'ci/checks'), ('src', 'refs/checks/source')):
         subprocess.run(['rm', '-rf', hub / name])
@@ -121,10 +128,7 @@ def github(again):
         results.mkdir(parents=True)
         env = {**os.environ, 'CHECK_PART': part, 'CHECK_RESULTS': str(results), 'CHECK_VP': str(lab / 'tools/vp'),
                'PATH': f"{hub / 'branch'}:{os.environ['PATH']}"}
-        codes = [subprocess.call(['vp', *c], cwd=hub / 'src', env=env, stdout=subprocess.DEVNULL) for c in (
-            ['exec', 'effect-tsgo', 'vp', 'check', '--no-fmt'], ['run', 'new:check'],
-            ['test', 'run', *sorted(p.name for p in (hub / 'src').glob('*.test.ts'))])]
-        jobs[part] = 'failure' if any(codes) else 'success'
+        jobs[part] = 'failure' if check_changed(hub / 'src', env) else 'success'
     (hub / 'jobs').write_text(json.dumps(jobs))
 if me == 'gh' and '/actions/runs' in call or 'check-runs' in call:
     said, hub = sys.stdout, lab / 'github'
@@ -142,8 +146,9 @@ if me == 'gh' and '/actions/runs' in call or 'check-runs' in call:
     run = {'id': 7, 'status': 'in_progress' if (lab / 'slow').exists() else 'completed', 'html_url': 'https://github.example/7',
            'conclusion': 'success' if set(jobs.values()) == {'success'} else 'failure', 'run_attempt': int((hub / 'attempt').read_text())}
     sys.stdout = said
-    print('The runner has received a shutdown signal' if 'check-runs' in call else
-          json.dumps([{'id': 1, 'name': n, 'status': run['status'], 'conclusion': c} for n, c in jobs.items()]) if '/jobs' in call else
+    refused = (lab / 'refused').exists()
+    print(('The job was not started because' if refused else 'The runner has received a shutdown signal') if 'check-runs' in call else
+          json.dumps([{'id': 1, 'name': n, 'status': run['status'], 'conclusion': c, 'runner_id': int(not refused)} for n, c in jobs.items()]) if '/jobs' in call else
           len(list((hub / 'results').iterdir())) if '/artifacts' in call else json.dumps([run] if 'head_sha=' in call else run))
 elif call.startswith('gh run download'):
     subprocess.run(['cp', '-r', lab / 'github/results', option('-D')], check=True)
@@ -164,7 +169,9 @@ elif call.startswith('workenv job') or 'workenv job' in call:
     print(json.dumps({'root': str(job)}))
 elif 'windows_check' in call:
     print('"healthy": true')
-elif me == 'pnpm':
+elif 'scripts/check-changed.ts' in call:
+    sys.exit(check_changed('.', os.environ))
+elif me in ('pnpm', 'npx'):
     Path('node_modules/.bin').mkdir(parents=True, exist_ok=True)
     Path('node_modules/.bin/vp').unlink(missing_ok=True)
     Path('node_modules/.bin/vp').symlink_to(lab / 'tools/vp')
@@ -216,7 +223,7 @@ class RunTests(unittest.TestCase):
         self.plan([], {})
         self.up, self.ours = lab / 'upstream', lab / 'ours'
         self.commit(self.up, 'chore: release', {
-            'package.json': '{"engines": {"node": "26.8.2"}}', '.env.example': '', '.gitignore': 'node_modules\ndist\n.env\n',
+            'package.json': '{"engines": {"node": "26.8.2"}, "packageManager": "pnpm@1.0.0"}', '.env.example': '', '.gitignore': 'node_modules\ndist\n.env\n',
             'scripts/smoke-cli-archive.ts': SMOKE, 'scripts/build-desktop-artifact.ts': DESKTOP, 'a.test.ts': '', 'b.browser.test.ts': '', 'server.ts': 'one'}, 'v0.1.1')
         subprocess.run(['git', 'clone', '-q', '-b', 'patches/v0.1.1', self.up, self.ours], check=True)
         self.commit(self.ours, 'feat: first', {'first.ts': ''})
@@ -348,7 +355,7 @@ exit 0
         self.assertEqual(code, 0)
         self.assertEqual((source / 'first.ts').read_text(), '')
         for calls in (second, third):
-            for part in ('workenv', 'pnpm', 'actions/runs', 'vp ', 'build-', 'smoke-', 'gh release'):
+            for part in ('workenv job', 'workenv capacity', 'pnpm', 'actions/runs', 'vp ', 'build-', 'smoke-', 'gh release'):
                 self.assertEqual(self.count([c for c in calls if not c.startswith('ssh')], part), 0, part)
         self.assertEqual(self.state('weekly.json')['job'], str(source.parent))
         self.assertFalse((self.lab / 'state/weekly-failed.json').exists())
@@ -362,6 +369,65 @@ exit 0
         self.assertEqual((code, self.count([c for c in calls if not c.startswith('ssh')], 'workenv job')), (0, 0))
         for part in ('gh run download', 'effect-tsgo', 'vp run --filter t3 build', 'smoke-'):
             self.assertEqual(self.count(calls, part), 1, part)
+
+    def on_our_own(self, *computers):
+        """GitHub refuses the jobs, and these computers are there. All are this one, each with a folder of its own; `env`
+        stands for a queue that has room at once."""
+        (self.lab / 'refused').touch()
+        config = json.loads((self.lab / 'config.json').read_text())
+        config['upstream'].update(computers=[{'name': c['name']} for c in computers], ownChecks=[
+            {'queue': ['env'], 'workers': [8, 4], 'folder': str(self.lab / c['name'])} | c for c in computers])
+        (self.lab / 'config.json').write_text(json.dumps(config))
+        tools = self.lab / 'home/.local/opt/node-v26.8.2-linux-x64/bin'
+        tools.mkdir(parents=True)
+        for name in ('node', 'npx'):
+            (tools / name).symlink_to(self.lab / 'tools/node')
+        home = patch.dict(os.environ, {'HOME': str(self.lab / 'home')})
+        home.start()
+        self.addCleanup(home.stop)
+
+    def test_when_github_starts_no_jobs_our_own_computers_run_the_same_checks(self):
+        self.on_our_own({'name': 'laptop'}, {'name': 'minibox'})
+        code, calls = self.weekly()
+        self.assertEqual((code, self.waits, sorted(self.files_tested(calls))), (0, [], ['a.test.ts', 'b.browser.test.ts']))
+        for part in ('vp exec effect-tsgo vp check', 'vp run new:check'):
+            self.assertEqual(self.count(calls, part), 1, part)
+        passed = self.state('weekly.json')
+        self.assertIn('our own computers', passed['checks']['run'])
+        self.assertEqual(passed['secondTry'], [])
+        self.assertIn('was not started', passed['retries'][0]['cause'])
+
+    def test_without_computers_a_refusal_stops_the_run(self):
+        (self.lab / 'refused').touch()
+        self.assertEqual((self.weekly()[0], self.waits), (1, []))
+        self.assertIn('was not started', self.state('weekly-failed.json')['failure'])
+
+    def test_a_computer_that_is_gone_leaves_its_part_to_the_others(self):
+        self.on_our_own({'name': 'laptop', 'queue': ['false']}, {'name': 'minibox'})
+        code, calls = self.weekly()
+        self.assertEqual((code, len(self.files_tested(calls))), (0, 2))
+
+    def test_no_computer_left_ends_the_run_at_once_and_says_why(self):
+        self.on_our_own({'name': 'laptop', 'queue': ['sh', '-c', 'echo no memory; exit 3']})
+        self.assertEqual((self.weekly()[0], self.waits), (1, []))
+        self.assertIn('laptop: worker', self.state('weekly-failed.json')['failure'])
+        self.assertIn('exit 3: no memory', self.state('weekly-failed.json')['failure'])
+
+    def test_what_fails_on_our_computers_runs_once_more_alone(self):
+        self.on_our_own({'name': 'laptop'})
+        self.plan([['effect-tsgo', 'error TS2322: wrong type', 1]], {'a.test.ts': ['failed', 'failed']})
+        code, calls = self.weekly()
+        self.assertEqual((code, self.state('weekly.json')['secondTry']), (0, ['a.test.ts', 'types: vp exec effect-tsgo vp']))
+        self.assertEqual((self.files_tested(calls).count('a.test.ts'), self.count(calls, 'effect-tsgo')), (3, 2))
+
+    def test_what_fails_again_on_our_computers_stops_the_run_and_the_next_repeats_only_that(self):
+        self.on_our_own({'name': 'laptop'})
+        self.plan([], {'a.test.ts': ['failed'] * 4})
+        code, calls = self.weekly()
+        self.assertEqual((code, self.waits, self.count(calls, 'notify-send'), self.count(calls, 'vp run --filter')), (1, [], 1, 0))
+        self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
+        code, calls = self.weekly()
+        self.assertEqual((code, self.count(calls, 'effect-tsgo'), self.files_tested(calls)), (0, 0, ['a.test.ts']))
 
     def files_tested(self, calls):
         return [c.split(' --')[0].removeprefix('vp test run ') for c in calls if c.startswith('vp test run')]

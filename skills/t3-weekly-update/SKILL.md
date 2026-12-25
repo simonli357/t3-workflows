@@ -47,7 +47,8 @@ port in use) were already tried 4 times over 21 minutes, so find what keeps them
 - **Failed check or trial:** find the cause. Fix it in the patch that owns it, or in
   `~/t3-workflows` if the script is wrong. The full output of each check is in the job's
   `outputs/checks`. A failed test already ran twice, the second time alone. Never skip one, and
-  report the ones that `secondTry` in `weekly.json` names.
+  report the ones that `secondTry` in `weekly.json` names. When GitHub refused the jobs, the checks ran on our own
+  computers. A part with "no result" there found no room in time: start again, which runs only what has not passed.
 - Put ported patches on a new `patches/v<new>` branch; leave the old branch as it is.
   For the other series, push the old head as `<branch>-v<old>` before replacing it.
 - Run step 1 again until it passes. Never install a build that did not.

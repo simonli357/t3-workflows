@@ -36,6 +36,7 @@ import time
 import traceback
 import uuid
 
+import own_checks
 from release import GIB, READY_SECONDS, carry_over as carry, clean_env, ledger, node26, read, required_node, save, vacuum
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +44,7 @@ TRIAL = [sys.executable, '-B', str(HERE / 'trial.py')]
 CONFIG = Path(os.environ.get('T3_WORKFLOWS_CONFIG', Path.home() / '.config/t3-workflows/config.json'))
 SLOW = 4 * 3600  # for one build: minutes on an idle computer, over an hour on a busy one
 CHECKS = 15 * 60  # for all of upstream's checks together, from their start to their result
+START = 180  # for GitHub to give the first of them a machine; it takes seconds
 # The steps that a build must have behind it to count as passed; --quick leaves them out.
 CHECKED, TRIED_LINUX, TRIED_WINDOWS = PASSED = ("Running upstream's checks", 'Trying the Linux runtime on a copy of the data',
                                                 'Trying the Windows runtime on a copy of the data')
@@ -66,6 +68,10 @@ class Fault(Stop):
 
 class Lost(Stop):
     """A job on GitHub's machines that ended without the result of its check."""
+
+
+class Refused(Stop):
+    """GitHub started no job, as when the month's free minutes are used up."""
 
 
 def log(message):
@@ -300,11 +306,21 @@ def rebase(src, parts, target, target_name, report):
 def check(cfg, src, job, target, report):
     """Upstream's checks of what our patches change, on GitHub's machines (weekly-checks/checks.yml), so that they
     take as long on a busy computer as on an idle one. Their result is there within CHECKS seconds, always: a passing
-    problem is tried again only within that time, and a job that GitHub lost once."""
+    problem is tried again only within that time, and a job that GitHub lost once. When GitHub starts no jobs, the same
+    parts run on our own computers (own_checks.py), with CHECKS seconds of their own."""
     limit, lost = time.time() + CHECKS, False
     while True:
         try:
             return check_once(cfg, src, job, target, report, limit)
+        except Refused as error:
+            if not cfg.get('ownChecks'):
+                raise Fault(str(error)) from error
+            log(f'{error}\nThe checks run on our own computers instead')
+            report.setdefault('retries', []).append({'step': CHECKED, 'cause': str(error)[:1000]})
+            try:
+                return check_here(cfg, src, job, target, report)
+            except Exception as problem:  # a part that failed had its second try
+                raise Fault(str(problem)) from problem
         except Stop as error:
             repeat = isinstance(error, Lost) and not lost and time.time() + 360 < limit  # a job takes up to 6 minutes
             lost = lost or isinstance(error, Lost)
@@ -343,12 +359,13 @@ def check_once(cfg, src, job, target, report, limit):
 
     def newest(attempt=1):
         """The run of the pushed commit; it appears some seconds after the push or the new try."""
+        asked = time.time()
         while True:
             found = json.loads(api(f'actions/runs?head_sha={read(pushed)["commit"]}', '--jq', f'[.workflow_runs[] | {state}]'))
             if found and found[0]['run_attempt'] >= attempt:
                 return found[0]
-            if time.time() > limit:
-                raise Fault('GitHub did not start the checks. Is Actions still on, and are free minutes left?')
+            if time.time() > asked + START:
+                raise Refused('GitHub did not start the checks. Is Actions still on, and are free minutes left?')
             time.sleep(5)
 
     if not pushed.exists() or read(pushed)['tree'] != tree:
@@ -362,6 +379,7 @@ def check_once(cfg, src, job, target, report, limit):
         if found['status'] == 'completed' and found['conclusion'] != 'success':
             api(f'actions/runs/{found["id"]}/rerun-failed-jobs', '-X', 'POST')
             found = newest(found['run_attempt'] + 1)
+    begun = time.time()
     log(f'The checks run at {found["html_url"]}')
     while found['status'] != 'completed' and time.time() < limit - 45:  # the rest is for the cancellation
         time.sleep(15)
@@ -369,7 +387,16 @@ def check_once(cfg, src, job, target, report, limit):
             found = json.loads(api(f'actions/runs/{found["id"]}', '--jq', state))
         except Stop as error:  # it goes on without us
             log(str(error))
-    jobs = json.loads(api(f'actions/runs/{found["id"]}/jobs?per_page=100', '--jq', '[.jobs[] | {id, name, status, conclusion}]'))
+        if found['status'] == 'queued' and time.time() > begun + START:
+            break
+    jobs = json.loads(api(f'actions/runs/{found["id"]}/jobs?per_page=100', '--jq',
+                          '[.jobs[] | {id, name, status, conclusion, runner_id}]'))
+    notes = lambda j: api(f'check-runs/{j["id"]}/annotations', '--jq', '.[] | select(.annotation_level == "failure") | .message')
+    without = [j for j in jobs if not j['runner_id'] and j['conclusion'] != 'success']  # these got no machine
+    if len(without) == len(jobs) or any(j['conclusion'] == 'failure' for j in without):
+        if found['status'] != 'completed':
+            api(f'actions/runs/{found["id"]}/cancel', '-X', 'POST')
+        raise Refused(f'GitHub did not start the checks, {found["html_url"]}\n' + (notes(without[0]) if jobs else ''))
     if found['status'] != 'completed':
         api(f'actions/runs/{found["id"]}/cancel', '-X', 'POST')
         raise Fault(f'The checks were not finished after {CHECKS // 60} minutes: '
@@ -377,16 +404,35 @@ def check_once(cfg, src, job, target, report, limit):
     shutil.rmtree(results, ignore_errors=True)
     if int(api(f'actions/runs/{found["id"]}/artifacts', '--jq', '.total_count')):
         run(['gh', 'run', 'download', found['id'], '-R', repository, '-D', results], env=env, timeout=left())
+    judge(report, results, found['html_url'], {j['name']: lambda j=j: f"{j['conclusion']}: {notes(j)}" for j in jobs if j['conclusion'] != 'success'})
+
+
+def check_here(cfg, src, job, target, report):
+    """The same parts on our own computers. A part that passed for this commit is not run again."""
+    own = {c['name']: c for c in cfg['computers']}
+    entries = [{**{k: v for k, v in own[c['name']].items() if k in ('ssh', 'repo')}, **c} for c in cfg['ownChecks']]
+    out = job / 'outputs/checks' / report['commit'][:12] / 'own'
+    parts = re.search(r'^ +part: \[(.+)\]$', (HERE / 'weekly-checks/checks.yml').read_text(), re.M)[1].split(', ')
+
+    def folder(name):
+        return remote_job(own[name], 'T3 weekly update checks') if own[name].get('ssh') else job
+
+    where, missing = own_checks.check(entries, folder, src, report['commit'], target, parts, out, time.time() + CHECKS, log)
+    log(f'The checks ran on {where}')
+    judge(report, out / 'results', where, {part: lambda cause=cause: cause for part, cause in missing.items()})
+
+
+def judge(report, results, where, unfinished):
+    """Puts the records of all parts into the report; stops when one did not pass. `unfinished` holds each part that failed,
+    and what tells why: it counts when the part left no record of a failed check."""
     records = {file: read(file) for file in sorted(results.rglob('*.json'))}
-    report['checks'] = {'run': found['html_url'], 'slowest': max(records.values(), key=lambda r: r['seconds'], default={}).get('part')}
+    report['checks'] = {'run': where, 'slowest': max(records.values(), key=lambda r: r['seconds'], default={}).get('part')}
     report['secondTry'] = sorted({name for r in records.values() if r['passed'] for name in r['secondTry']})
     if report['secondTry']:
         log('Failed once and passed when run again alone: ' + ', '.join(report['secondTry']))
     report['notRun'] = sorted({name for r in records.values() for name in r['notRun']})
     if report['notRun']:
         log('Changed test files that vitest does not know: ' + ', '.join(report['notRun']))
-    if found['conclusion'] == 'success':
-        return
     causes, kind = [], Stop
     for file, r in records.items():
         if not r['passed']:
@@ -395,12 +441,12 @@ def check_once(cfg, src, job, target, report, limit):
                 kind = Fault
             causes.append(f"{r['part']}: vp {r['check']}: {r['cause']}\nAll its output: {file.with_suffix('.log')}")
     named = {r['part'] for r in records.values() if not r['passed']}
-    for j in jobs:
-        if j['conclusion'] != 'success' and j['name'] not in named:  # over its limit, or its machine was lost
+    for part, cause in unfinished.items():
+        if part not in named:  # over its limit, or its machine was lost
             kind = Fault if kind is Fault else Lost
-            notes = api(f'check-runs/{j["id"]}/annotations', '--jq', '.[] | select(.annotation_level == "failure") | .message')
-            causes.append(f"{j['name']}: {j['conclusion']}: {notes}")
-    raise kind(f"Upstream's checks failed, {found['html_url']}\n" + '\n'.join(causes))
+            causes.append(f'{part}: {cause()}')
+    if causes:
+        raise kind(f"Upstream's checks failed, {where}\n" + '\n'.join(causes))
 
 
 def build(steps, src, job, env, ver, release_tag):
@@ -853,11 +899,25 @@ def main():
     p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
     p.add_argument('--switch-at', metavar='HH:MM', help='With --install: copy and prepare now, restart T3 at this time today')
     p.add_argument('--publish', type=Path, metavar='JOB', help='Only publish the build in this job for other people')
+    p.add_argument('--check', nargs=2, metavar=('COMMIT', 'BASE'),
+                   help="Only run the checks of this commit on our own computers, in the job --job names; the checkout has both")
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
     cfg = read(CONFIG)['upstream']
     state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
     state.mkdir(parents=True, exist_ok=True)
+    if args.check:
+        if not args.job:
+            p.error('--check needs --job JOB')
+        src = Path(os.path.expanduser(cfg['checkout']))
+        commit, base = (run(['git', '-C', src, 'rev-parse', name + '^{commit}']) for name in args.check)
+        report = {'commit': commit}
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        try:
+            check_here(cfg, src, Path(args.job).resolve(), base, report)
+        except Stop as error:
+            sys.exit(str(error))
+        return print(json.dumps(report, indent=2))
     if args.install or args.publish:
         if args.install and not args.computer:
             p.error('--install needs --computer NAME')

@@ -8,7 +8,8 @@ seconds of the slow ones. They only decide how even the shares are, so an old nu
 machines have, and a machine out of memory is lost without a word.
 
 Test files that fail are run once more, alone; the record names the ones that needed it, and a file that fails
-twice fails the check. The record of each call and its output go to CHECK_RESULTS."""
+twice fails the check. The record of each call and its output go to CHECK_RESULTS. CHECK_ONLY names the test files
+of a share, one per line, when own_checks.py repeats only those."""
 import hashlib
 import json
 import os
@@ -84,10 +85,11 @@ def passed(file):
 def main():
     if part_of(args) != part:
         return 0
-    started, again, silent, cause, times = time.time(), [], [], '', {}
+    started, again, silent, failing, cause, times = time.time(), [], [], [], '', {}
     if part == 'tests':
         named = [a for a in args if os.path.isfile(a)]
-        mine = shared(named, share)
+        only = os.environ.get('CHECK_ONLY')
+        mine = [name for name in named if name in only.splitlines()] if only else shared(named, share)
         flags = [a for a in args if a not in named]
         code, files = test([*flags, *mine]) if mine else (0, {})
         times = {name: round((file['endTime'] - file['startTime']) / 1000, 1) for name, file in files.items()}
@@ -103,7 +105,8 @@ def main():
                 code = code or abs(wrong) or int(any(name not in silent and not passed(found.get(name)) for name in group))
             silent = [name for name in silent if not files.get(name)]
         if code:
-            for name in [a for a in again if not passed(files.get(a))] or again:
+            failing = [a for a in again if not passed(files.get(a))] or again
+            for name in failing:
                 file = files.get(name) or {'message': 'did not run', 'assertionResults': []}
                 failed = [t for t in file['assertionResults'] if t['status'] == 'failed']
                 cause += f'{name}: ' + ('; '.join(f"{t['fullName']}: {''.join(t['failureMessages'])[:300]}" for t in failed[:5])
@@ -124,7 +127,7 @@ def main():
         cause = re.sub(r'\x1b\[[0-9;]*m', '', cause + '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})')
         print(cause)
     record.write_text(json.dumps({'part': os.environ['CHECK_PART'], 'check': ' '.join(args[:3]), 'passed': not code,
-                                  'secondTry': again, 'notRun': silent, 'cause': cause, 'seconds': round(time.time() - started),
+                                  'secondTry': again, 'failing': failing, 'notRun': silent, 'cause': cause, 'seconds': round(time.time() - started),
                                   'times': times}, indent=2))
     return 1 if code else 0
 
