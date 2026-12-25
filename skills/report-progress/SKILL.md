@@ -1,6 +1,6 @@
 ---
 name: report-progress
-description: Give the user a brief progress report - what was done since the last report, what is running now, what is not done or not started, blockers and decisions needed - with pictures or videos embedded where the work is visual. Use when the user types /report-progress or "report progress", or asks what is going on, what was done, or what is left.
+description: Give the user a progress report - what was done since the last report, what is running now, what is not done or not started, blockers and decisions needed - with pictures or videos embedded where the work is visual. Use when the user types /report-progress or "report progress", or asks what is going on, what was done, or what is left.
 ---
 
 # Report progress
@@ -49,29 +49,41 @@ Do not answer from memory; check each item you will state.
 
 When a result is visual (a cloud, a view of the app, a render, a recording), copy
 its newest pictures or video to this computer, look at them yourself, and embed
-two to four with absolute paths, each with one line saying what it shows and any
+three to six with absolute paths, each with one line saying what it shows and any
 defect visible in it. Prefer a picture next to its reference (photograph, before).
 Say which result on disk is the current best and give its path. Skip this section
 when nothing is visual or nothing is new.
 
 ## 5. Write the report
 
-About half a page, in plain words. Name each item by what it is; an issue or pull
+About one page without the pictures, in plain words; longer only when much
+happened. Give enough that the user need not ask "and what does that mean?": for
+each item what changed for them, how it was checked, and what is still wrong or
+missing in it. Depth means more facts about the result, not internal steps, file
+names or a log of the work. Name each item by what it is; an issue or pull
 request number may follow it as a reference, never stand alone.
 
-1. One opening sentence: the overall state, and whether the user has to do anything.
+1. Two or three opening sentences: the overall state, what changed most since the
+   last report, and whether the user has to do anything.
 2. **Your tasks**: a table with one row per task from step 2: the task, its status
-   (`Done`, `In progress`, `Blocked`, `Not started`), and why in a few words: what
+   (`Done`, `In progress`, `Blocked`, `Not started`), and why in one to three sentences: what
    proves it done, what is running and when it should finish, what blocks it and
    who can unblock it, or what it waits for. Never mark a task done that was not
    verified; say "reported by a worker, not checked" when that is the case.
-3. **Done since `<time>`**: outcomes, with the number that proves each.
-4. **Running now**: what, where, expected finish.
-5. **Not done or not started**: one line each, with what it waits for.
-6. **Blockers and decisions for you**: only what the user must act on; leave the
-   heading out when there is none.
+3. **Done since `<time>`**: two to four sentences per outcome: what the user can now
+   do or see, the number before and after or the check that proves it, and its known
+   limits. Group small ones in one line.
+4. **Running now**: for each item what it will give the user, how far it is, what is
+   left, on which computer, and the expected finish.
+5. **Not done or not started**: one or two sentences each: what is missing, what it
+   waits for, and when it goes on.
+6. **What comes next**: the next two to four results in order, with their dates, and
+   what could delay them.
+7. **Blockers and decisions for you**: only what the user must act on, each with your
+   recommendation and what happens until they answer; leave the heading out when
+   there is none.
 
-Do not repeat in sections 3 to 5 what the task table already says. Mark what you
+Do not repeat in sections 3 to 6 what the task table already says. Mark what you
 verified yourself and what a worker only reported. Give an item that has not
 changed since the last report one line at most.
 
