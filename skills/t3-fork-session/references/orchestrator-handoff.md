@@ -54,6 +54,8 @@ T3 starts the successor itself: never create a competing one.
    under its name: never start another.
 5. Give the user the successor's title and ID, stop guards that wake this
    session, and end the turn.
+6. When the successor sends its understanding and questions, answer once as it
+   asks, and do nothing else.
 
 Results: `completed` means the workers moved and the successor's first turn is
 queued, not that it ran. Check `startupState` and `startupError`; on a startup
@@ -90,11 +92,35 @@ Peers you coordinate with: title, ID, environment, what they expect.
 Open items and next actions, in order.
 Evidence: paths to reports, branches, PRs, logs.
 Guards that wake the master, with the command to restart them for <successor ID>.
+First step: check your understanding with me once, with up to 10 questions
+  ("Check with the old master" in orchestrator-handoff.md of t3-fork-session).
 ```
 
 The successor lists its workers and reads them before any follow-up, restarts the
 guards, and sends a peer its new ID only when coordination requires it. It does
-not announce the change to workers or past masters.
+not announce the change to workers.
+
+### Check with the old master
+
+In its first turn, after reading the prompt, the files it names and its workers,
+the successor sends the old master one message with `t3_session_send` (`to` the
+old master's ID; the successor's messages reach it, everyone else's go to the
+successor):
+
+1. Its understanding in at most ten lines: the goal, what runs, what comes next,
+   what the user ruled out, what is not to be reopened.
+2. Up to 10 numbered questions that the prompt, the files and the old
+   conversation do not answer. Fewer is fine, none is allowed.
+3. The line: "Answer from what you know, in one message to me with
+   `t3_session_send`: correct my understanding, answer each number in one or two
+   sentences or say you don't know, add what I missed. Do no other work."
+
+One round only: the old master's context is large and every message reads it
+again. Urgent work goes on while the answer is awaited; anything the user must
+approve or that cannot be undone waits for it. If no answer comes within 15
+minutes, or the old master's account is used up, read its conversation with
+`t3_thread_read` instead. A question about the user's wishes that neither
+answers goes to the user, never into a guess.
 
 ## "reclaim WORKERS"
 
