@@ -80,6 +80,10 @@ or a background task. If one is busy, do the others, then use `schedule_task` (t
    `http://127.0.0.1:3773/.well-known/t3/environment`, and that
    `node ~/.t3-companion/bin/manage.mjs doctor` shows every link connected. If the
    companion branch changed, run `manage.mjs update` there too.
+4. On each computer run `release/cut_turns.py STOP` (STOP: when T3 stopped there, in UTC).
+   It names the threads whose turn was cut and has not gone on; write each one a line so
+   that it continues. On Windows expect some once more in the update from 400a79b8a24b:
+   the version being closed does the closing, and the fix is in the next one.
 
 `t3w release` goes back to the previous version by itself when the new one is
 unhealthy. Find the cause before trying again.
