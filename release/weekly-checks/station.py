@@ -30,6 +30,7 @@ import time
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
+ROOM = 8  # GB on the disk for the checkouts and their packages, with 3 to spare for everybody else
 SEEN = 'Nothing changed since the last passing run'
 running = []  # the program that the worker has started, for the end
 
@@ -96,6 +97,9 @@ def prepare(folder, number):
         step('waiting')
         if not ready.exists() or json.loads(ready.read_text())['commit'] != commit:
             clean(folder)
+            free = shutil.disk_usage(str(folder)).free / 2 ** 30
+            if free < ROOM:
+                raise RuntimeError('only {:.1f} GB free on the disk, and the checks need {}'.format(free, ROOM))
             run(['git', 'init', '--quiet', base])
             run(['git', '-C', base, 'fetch', '--quiet', folder / 'source.bundle', 'refs/own-checks'])
             run(['git', '-C', base, 'checkout', '--quiet', 'FETCH_HEAD'])
