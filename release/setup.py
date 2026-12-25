@@ -228,15 +228,15 @@ def done(port, version, first):
 
 
 def beside():
-    """Storage and the queue: programs of their own, with their own versions. What goes wrong there is said and stops nothing here."""
+    """Storage and the queue: programs of their own, with their own versions. They come after T3, whether that worked or not,
+    and what goes wrong with them is said and stops nothing."""
     programs = ROOT / 'companion/programs/programs.py'
     if programs.exists():
         say('Installing or updating storage (`workenv`) and the queue (`heavy`).')
         try:
-            subprocess.run([sys.executable, '-B', str(programs), 'update', str(ROOT), '--adopt'], stdin=subprocess.DEVNULL, timeout=1800)
+            subprocess.run([sys.executable, '-B', str(programs), 'update', str(ROOT), '--limit', '600'], stdin=subprocess.DEVNULL, timeout=700)
         except (OSError, subprocess.SubprocessError) as error:
             say(f'Storage and the queue were not finished ({error}). T3 works without them; run the same command again later.')
-        os.environ['T3_PROGRAMS_DONE'] = '1'  # the companion's own installer would do it again
 
 
 def back():
@@ -263,8 +263,11 @@ def main():
     if args.back:
         back()
     else:
-        beside()
-        install(args)
+        os.environ['T3_PROGRAMS_DONE'] = '1'  # the companion's installer, which runs in a limited time, leaves them to this one
+        try:
+            install(args)
+        finally:
+            beside()
 
 
 if __name__ == '__main__':

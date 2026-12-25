@@ -150,8 +150,8 @@ this computer stops the run as soon as it is built. Each large copy first checks
 When everything passes, the first series, rebased, is pushed as `patches/v<new>`, and the build is
 published for other people's computers: a release on the patch remote, and on its `main` this package
 (without what `.gitattributes` keeps back) and the folders `companion`, `storage` and `queue` of the `companion` branch. The one
-command in the README there runs `t3w release setup`, which installs, updates, repairs or goes back. It first installs storage and the
-queue with `companion/programs/programs.py`; a problem there is said in a sentence and does not stop T3, nor the reverse. The README, the install
+command in the README there runs `t3w release setup`, which installs, updates, repairs or goes back. After T3 it installs storage
+and the queue with `companion/programs/programs.py`; a problem there is said in a sentence and does not stop T3, nor the reverse. The README, the install
 scripts and `kit` on `main` are edited there. `--publish JOB` publishes a `--quick` build once it is
 installed and works, or a build whose steps were run by hand: when its job has passed the checks and both trials, the
 next run does not build it again. Nothing is installed on our computers until `--install`. The skill installs without asking only with `upstream.release: true`;
