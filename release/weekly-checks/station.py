@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import resource
 import shlex
 import shutil
 import signal
@@ -223,7 +224,9 @@ def part(folder, source, ready, temporary, order):
     files = {file.name: file.read_text(errors='replace')[-2000000:] for file in results.iterdir() if file.suffix in ('.json', '.log')}
     shutil.rmtree(str(results), ignore_errors=True)
     return {'part': order['part'], 'code': code or int(SEEN in output), 'seconds': round(time.time() - started), 'files': files,
-            'output': output[-3000:]}
+            'output': output[-3000:],
+            # The most that one program has held so far, in GB: a guide for the memory a part needs.
+            'largest': round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1)}
 
 
 if __name__ == '__main__':

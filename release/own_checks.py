@@ -227,7 +227,8 @@ def serve(checks, computer, number, gb, base, say):
                 process.stdin.flush()
                 answer = heard()
                 if 'lost' not in answer:
-                    say(f'{name}: {run["part"]} {"failed" if answer["code"] else "passed"} after {answer["seconds"]} s')
+                    say(f'{name}: {run["part"]} {"failed" if answer["code"] else "passed"} after {answer["seconds"]} s, '
+                        f'largest program {answer["largest"]} GB')
                     with checks.changed:
                         checks.give(run, answer)
                     run = None
