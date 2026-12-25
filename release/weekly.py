@@ -601,27 +601,27 @@ def release(cfg, archives, runtimes, dry_run, report, switch_at=None):
     for computer in cfg['computers']:
         name = computer['name']
         if not computer.get('ssh'):
-            run([sys.executable, HERE / 'release.py', '--line', 'v2', '--prebuilt-runtime', runtimes['linux'], *extra],
+            run([sys.executable, HERE / 'release.py', '--line', 'v2', '--prebuilt-runtime', runtimes['linux'],
+                 '--job', report['job'], *extra],
                 timeout=7200)
         elif not computer.get('windows'):
             root = remote_job(computer, 'T3 weekly update release')
             copy([archives['linux'], runtimes['linux'] / 'package.json'], f'{computer["ssh"]}:{root}/')
             folder = runtimes['linux'].name
             ssh(computer['ssh'], f'cd {root} && tar -xzf {archives["linux"].name} && mv package.json {folder}/ && '
-                f'node ~/t3-workflows/bin/t3w.mjs release --line v2 --prebuilt-runtime {root}/{folder} '
+                f'node ~/t3-workflows/bin/t3w.mjs release --line v2 --prebuilt-runtime {root}/{folder} --job {root} '
                 + ' '.join(extra), timeout=7200)
         else:
             # A Windows release needs the signed-in desktop session: weekly-release.ps1 runs it as an interactive task.
             root = remote_job(computer, 'T3 weekly update release')
             host, task, remote = computer['ssh'], 't3-weekly-release-' + uuid.uuid4().hex[:8], root.replace('\\', '/')
             script = Path(report['job']) / 'outputs/release.cmd'
-            unpack = 'start "" /belownormal /wait /b tar' if switch_at else 'tar'
             script.write_text('@echo off\r\ncd /d "%~dp0"\r\n'
-                              f'mkdir desktop & {unpack} -xf runtime.zip & {unpack} -xf desktop.zip -C desktop\r\n'
+                              'mkdir desktop & tar -xf runtime.zip & tar -xf desktop.zip -C desktop\r\n'
                               # `copy` would read the + in our version as joining files.
                               f'move /y package.json "{runtimes["win"].name}\\package.json" >nul\r\n'
                               f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
-                              f' "%~dp0{runtimes["win"].name}" --desktop-build "%~dp0desktop" {" ".join(extra)}'
+                              f' "%~dp0{runtimes["win"].name}" --desktop-build "%~dp0desktop" --job "{root}" {" ".join(extra)}'
                               ' > release.log 2>&1\r\n'
                               # A digit right before >> would name a handle; the space keeps it text.
                               'echo exit=%ERRORLEVEL% >> release.log\r\n')

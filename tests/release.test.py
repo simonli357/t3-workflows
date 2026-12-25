@@ -392,29 +392,15 @@ class ReleaseTests(unittest.TestCase):
                    patch.object(release, 'repack', side_effect=lambda old, target, version, dist=None: Path(target).write_text(version))]
         return home, job, args, built, desktop, patches
 
-    def test_preparing_never_lowers_the_disk_priority(self):
+    def test_windows_prepares_at_normal_priority_also_when_it_switches_later(self):
         import ctypes
-        for low, processor in ((True, 0x4000), (False, 0x20)):
-            kernel, nt = MagicMock(), MagicMock()
-            with patch.object(ctypes, 'WinDLL', create=True, side_effect=lambda name: {'kernel32': kernel, 'ntdll': nt}[name]):
-                release.normal_priority(low=low)
-            self.assertEqual(kernel.SetPriorityClass.call_args.args[1], processor)
-            _, kind, value, _ = nt.NtSetInformationProcess.call_args.args
-            self.assertEqual((kind, value._obj.value), (33, 2))
-
-    def test_windows_prepares_below_normal_priority_and_switches_at_normal(self):
-        from contextlib import ExitStack
-        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack, self.clock():
-            home, job, args, built, desktop, patches = self.windows_desktop(folder, [[1, 'First']], ['--switch-at', '12:00'])
-            [stack.enter_context(p) for p in patches]
-            stack.enter_context(patch.object(release.time, 'localtime', return_value=time.struct_time((2026, 1, 2, 11, 0, 0, 4, 2, 0))))
-            raised = []
-            stack.enter_context(patch.object(release, 'normal_priority', side_effect=lambda low=False: raised.append((low, desktop['state'], release.time.monotonic()))))
-            with patch.object(release, 'health', return_value={}):
-                release.activate(args, built, job, {'before': [[1, 'First']]})
-            # Before the old app closes: the new one inherits this process's priority.
-            self.assertEqual(raised, [(False, 'open', 3600)])
-            self.assertEqual(desktop['launched'], ['new/new'])
+        kernel, nt = MagicMock(), MagicMock()
+        with patch.object(ctypes, 'WinDLL', create=True, side_effect=lambda name: {'kernel32': kernel, 'ntdll': nt}[name]), \
+                patch.object(release, 'WINDOWS', True), self.assertRaisesRegex(RuntimeError, '--desktop-build must name'):
+            release.main(['--line', 'v2', '--prebuilt-runtime', '/nowhere', '--switch-at', '12:00'])
+        self.assertEqual(kernel.SetPriorityClass.call_args.args[1], 0x20)
+        _, kind, value, _ = nt.NtSetInformationProcess.call_args.args
+        self.assertEqual((kind, value._obj.value), (33, 2))
 
     def test_windows_desktop_is_never_left_closed(self):
         from contextlib import ExitStack
