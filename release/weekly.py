@@ -655,8 +655,11 @@ def as_owner(owner):
     return {**os.environ, 'GH_TOKEN': token}
 
 
+BRANCH_FOLDERS = ('companion', 'storage', 'queue')  # what `main` takes from the branch companion, without tests and notes
+
+
 def publish(cfg, job):
-    """The build in this job becomes the newest release; `main` gets today's companion and this package."""
+    """The build in this job becomes the newest release; `main` gets today's companion, storage, queue and this package."""
     repository, owner, address = owner_of(cfg)
     out, main, files = job / 'outputs', job / 'main', job / 'outputs/publish'
     linux = next((out / 'linux').iterdir())
@@ -672,9 +675,10 @@ def publish(cfg, job):
     git = lambda *a, **k: run(['git', '-C', main, '-c', f'user.name={owner}', '-c', f'user.email={address}', *a], **k)
     run(['git', 'clone', '--quiet', '--depth=1', '--branch=main', cfg['patchRemote'], main])
     git('fetch', '--quiet', '--depth=1', 'origin', 'companion')
-    git('rm', '-rq', '--ignore-unmatch', 'companion', 'workflows')
-    run(['sh', '-c', 'git -C "$1" archive FETCH_HEAD companion ":!*.test.mjs" ":!*.md" | tar -xC "$1" && '
-         'git -C "$2" archive --prefix=workflows/ HEAD | tar -xC "$1"', '-', main, HERE.parent])
+    git('rm', '-rq', '--ignore-unmatch', *BRANCH_FOLDERS, 'workflows')
+    there = [name for name in BRANCH_FOLDERS if git('ls-tree', 'FETCH_HEAD', name)]
+    run(['sh', '-c', 'main=$1; package=$2; shift 2; git -C "$main" archive FETCH_HEAD "$@" ":!*.test.mjs" ":!*.md" ":!*/tests/*" | '
+         'tar -xC "$main" && git -C "$package" archive --prefix=workflows/ HEAD | tar -xC "$main"', '-', main, HERE.parent, *there])
     git('add', '-A')
     for file in sorted(files.iterdir()):
         nameless(file, job)

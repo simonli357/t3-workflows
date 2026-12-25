@@ -227,6 +227,18 @@ def done(port, version, first):
         'Phone: install "T3 Code" from the App Store or Google Play, then run  ~/.local/bin/t3 up  here and follow it.')
 
 
+def beside():
+    """Storage and the queue: programs of their own, with their own versions. What goes wrong there is said and stops nothing here."""
+    programs = ROOT / 'companion/programs/programs.py'
+    if programs.exists():
+        say('Installing or updating storage (`workenv`) and the queue (`heavy`).')
+        try:
+            subprocess.run([sys.executable, '-B', str(programs), 'update', str(ROOT), '--adopt'], stdin=subprocess.DEVNULL, timeout=1800)
+        except (OSError, subprocess.SubprocessError) as error:
+            say(f'Storage and the queue were not finished ({error}). T3 works without them; run the same command again later.')
+        os.environ['T3_PROGRAMS_DONE'] = '1'  # the companion's own installer would do it again
+
+
 def back():
     record = HOME / 'runtime/t3w-deploy/switchover.json'
     if not record.exists() or 'kept' not in read(record) or read(record).get('rolledBackAt'):
@@ -248,7 +260,11 @@ def main():
     args = p.parse_args()
     LOG.parent.mkdir(parents=True, exist_ok=True)
     check_computer()
-    back() if args.back else install(args)
+    if args.back:
+        back()
+    else:
+        beside()
+        install(args)
 
 
 if __name__ == '__main__':
