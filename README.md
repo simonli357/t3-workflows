@@ -136,7 +136,21 @@ repository: ten parallel jobs, about 6 minutes from start to result however busy
 15. `release/weekly-checks` holds the workflow and what each job does; the run pushes it to the branch `ci/checks`
 and the commit to `refs/checks/source`, where upstream's own workflows do not start. One run takes about 50 of the
 2,000 free Actions minutes a month. A check that no job names runs in the job `rest`. When a job comes near its
-limit, change how the work is split there. It then builds the Linux and Windows runtimes
+limit, change how the work is split there.
+
+When GitHub starts no jobs, as when the month's minutes are used up, the run takes the same parts to our own computers
+(`release/own_checks.py`), with 15 minutes of their own for all of it. `upstream.ownChecks`
+lists those computers, each with the command of its queue for heavy work and the memory of each worker; the top of that file
+names the keys. The first worker that its queue starts takes the longest part, so a computer that is busy, short of memory or
+gone leaves its parts to the others. A part that failed runs once more, alone on its computer. What passed is kept in the
+state folder and counts for every later run with the same files, base and checks, so a check on the evening before saves
+the time of the run itself. On a Windows computer
+these parts run in its Linux; the trial of the Windows runtime below stays on Windows itself. The word
+`t3-weekly-checks` is in every command, for a queue that can let named work go first. Each worker keeps its
+checkout for the next run in the computer's `folder` there. A new one takes minutes, on a busy computer most of the 15, so
+rehearse the first: `t3w release weekly --check COMMIT BASE --job JOB` does only these checks.
+
+The run then builds the Linux and Windows runtimes
 with upstream's release scripts, with the resource monitor from upstream's checked release
 archives. The Linux runtime starts in the trial sandbox on a snapshot of this computer's
 `state.sqlite`. The Windows one starts on the computer in `upstream.windows`, in a job there, on a
