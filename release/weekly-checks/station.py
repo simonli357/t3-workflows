@@ -52,6 +52,7 @@ def run(args, **kwargs):
     code, output = start(args, **kwargs)
     if code:
         raise RuntimeError('{} failed (exit {}):\n{}'.format(' '.join(shlex.quote(str(a)) for a in args[:4]), code, output[-2500:]))
+    return output
 
 
 def adopt():
@@ -139,31 +140,32 @@ def prepare(folder, number):
             fcntl.flock(lock, fcntl.LOCK_EX)
             bin = node(folder, package['engines']['node'])
         env = dict(os.environ, PATH='{}:{}'.format(bin, os.environ['PATH']), CI='true')
+        found = run([bin / 'npx', '--yes', '--package', package['packageManager'].split('+')[0], '--', 'which', 'pnpm'], cwd=str(mine), env=env)
+        pnpm = next(line for line in found.splitlines() if line.endswith('/pnpm'))
         # The packages come from this computer's own store, which the empty home of the checks would hide.
-        run([bin / 'npx', '--yes', package['packageManager'].split('+')[0], 'install', '--frozen-lockfile', '--prefer-offline'],
-            cwd=str(mine), env=env)
+        run([pnpm, 'install', '--frozen-lockfile', '--prefer-offline'], cwd=str(mine), env=env)
         step('packages')
         with (folder / 'prepare.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             run([bin / 'node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=str(mine), env=env)
         step('browser')
-        return bin
+        return '{}:{}'.format(bin, os.path.dirname(pnpm)), str(bin)
 
     (folder / 'home').mkdir(exist_ok=True)
-    bin = None
+    path = None
     if (mine / '.git').exists():
         try:
-            bin = update()
+            path, bin = update()
         except (RuntimeError, OSError):  # a run that was ended in the middle can leave it in any state
             shutil.rmtree(str(mine), ignore_errors=True)
             step('old checkout')
-    if not bin:
+    if not path:
         free = shutil.disk_usage(str(folder)).free / 2 ** 30
         if free < ROOM:
             raise RuntimeError('only {:.1f} GB free on the disk, and the checks need {}'.format(free, ROOM))
         run(['git', 'init', '--quiet', mine])
-        bin = update()
-    return {'bin': str(bin), 'browsers': str(Path.home() / '.cache/ms-playwright')}, mine, took
+        path, bin = update()
+    return {'path': path, 'bin': bin, 'browsers': str(Path.home() / '.cache/ms-playwright')}, mine, took
 
 
 def clean(folder):
@@ -269,7 +271,7 @@ def part(folder, source, ready, temporary, order):
         cache.unlink()
     user = os.environ.get('USER', 'runner')
     env = {'HOME': str(folder / 'home'), 'USER': user, 'LOGNAME': user, 'LANG': 'C.UTF-8', 'SHELL': '/bin/bash', 'CI': 'true',
-           'TMPDIR': temporary, 'PATH': '{}:{}:/usr/local/bin:/usr/bin:/bin'.format(HERE, ready['bin']),
+           'TMPDIR': temporary, 'PATH': '{}:{}:/usr/local/bin:/usr/bin:/bin'.format(HERE, ready['path']),
            'PLAYWRIGHT_BROWSERS_PATH': ready['browsers'], 'pnpm_config_strict_peer_dependencies': 'false',
            'CHECK_PART': order['part'], 'CHECK_VP': str(source / 'node_modules/.bin/vp'), 'CHECK_RESULTS': str(results),
            'CHECK_CHANGED_TIMEOUT': str(order['seconds'])}

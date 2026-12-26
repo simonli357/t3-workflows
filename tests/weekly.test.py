@@ -171,7 +171,9 @@ elif 'windows_check' in call:
     print('"healthy": true')
 elif 'scripts/check-changed.ts' in call:
     sys.exit(check_changed('.', os.environ))
-elif me in ('pnpm', 'npx'):
+elif me == 'npx':
+    print(lab / 'tools/pnpm')
+elif me == 'pnpm':
     Path('node_modules/.bin').mkdir(parents=True, exist_ok=True)
     Path('node_modules/.bin/vp').unlink(missing_ok=True)
     Path('node_modules/.bin/vp').symlink_to(lab / 'tools/vp')
