@@ -291,8 +291,9 @@ def part(folder, source, ready, temporary, order):
     if cache.exists():
         cache.unlink()
     user = os.environ.get('USER', 'runner')
+    # A Git in the folder goes before the computer's own: Ubuntu 24.04's 2.43 is too slow for one test of GitVcsDriverCore.
     env = {'HOME': str(folder / 'home'), 'USER': user, 'LOGNAME': user, 'LANG': 'C.UTF-8', 'SHELL': '/bin/bash', 'CI': 'true',
-           'TMPDIR': temporary, 'PATH': '{}:{}:/usr/local/bin:/usr/bin:/bin'.format(HERE, ready['path']),
+           'TMPDIR': temporary, 'PATH': '{}:{}:{}/git/bin:/usr/local/bin:/usr/bin:/bin'.format(HERE, ready['path'], folder),
            'PLAYWRIGHT_BROWSERS_PATH': ready['browsers'], 'pnpm_config_strict_peer_dependencies': 'false',
            'CHECK_PART': order['part'], 'CHECK_VP': str(source / 'node_modules/.bin/vp'), 'CHECK_RESULTS': str(results),
            'CHECK_CHANGED_TIMEOUT': str(order['seconds'])}

@@ -7,6 +7,7 @@
   shell    for a Windows computer: what starts a program in its Linux, such as ["wsl", "-d", "NAME", "-e"]
   folder   where the checks live there and keep their checkouts for the next run, best on the disk of the package store: a new
            checkout takes minutes. Without it they get a workenv job, which needs room for 5 GB and is emptied after they passed
+           A Git of their own in `folder`/git goes before the computer's: they need 2.47 or later, as on GitHub's machines
   env      settings for the checks there; without VITEST_MAX_WORKERS a worker runs one test file at a time for every 2 GB
 
 Every worker asks its computer's queue at once. The first that starts takes the longest part, and so on, so a computer that is
