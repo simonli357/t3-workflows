@@ -296,6 +296,8 @@ def part(folder, source, ready, temporary, order):
            'PLAYWRIGHT_BROWSERS_PATH': ready['browsers'], 'pnpm_config_strict_peer_dependencies': 'false',
            'CHECK_PART': order['part'], 'CHECK_VP': str(source / 'node_modules/.bin/vp'), 'CHECK_RESULTS': str(results),
            'CHECK_CHANGED_TIMEOUT': str(order['seconds'])}
+    if order['part'] == 'knip':
+        env['NODE_OPTIONS'] = '--max-old-space-size=4096'  # Node's own limit is 2 GB on these computers, and knip needs more
     env.update(order.get('env', {}))
     cores = sorted(os.sched_getaffinity(0))
     # The type checks take more memory with every core they see: as many as on GitHub's machines, which PARTS is measured on.

@@ -31,7 +31,7 @@ import time
 HERE = Path(__file__).resolve().parent / 'weekly-checks'
 WORD = 't3-weekly-checks'  # the folder's name, by which a queue can know these checks
 # Seconds that a part takes on GitHub's machines, and the memory it needs in GB; for a part that is not here, OTHER.
-PARTS = {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 3), 'i18n': (16, 3), 'rest': (50, 3), 'tests': (240, 5)}
+PARTS = {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 5), 'i18n': (16, 3), 'rest': (50, 3), 'tests': (240, 5)}
 OTHER = (60, 4)
 LONGEST = 600  # seconds for one part
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
