@@ -1,11 +1,16 @@
+import errno
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release/weekly-checks'))
 import own_checks
+import station
 
 
 def result(code=0):
@@ -71,6 +76,18 @@ class ShareTests(unittest.TestCase):
         self.assertFalse(checks.over())
         checks.give(fast, result())
         self.assertEqual(checks.results['knip']['computer'], '1')
+
+
+class StationTests(unittest.TestCase):
+    def test_a_file_with_all_the_names_the_disk_allows_is_copied(self):
+        with tempfile.TemporaryDirectory() as folder:
+            one, other = Path(folder) / 'one', Path(folder) / 'other'
+            one.write_text('package')
+            with patch('os.link', side_effect=OSError(errno.EMLINK, 'Too many links')):
+                station.link(str(one), str(other))
+            self.assertEqual((other.read_text(), other.stat().st_nlink), ('package', 1))
+            with patch('os.link', side_effect=OSError(errno.EACCES, 'no')), self.assertRaises(OSError):
+                station.link(str(one), str(Path(folder) / 'third'))
 
 
 if __name__ == '__main__':

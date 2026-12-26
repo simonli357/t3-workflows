@@ -70,7 +70,8 @@ def pack(src, commit, base, file):
     first = git('commit-tree', tree(base + '^{tree}'), '-m', 'base')
     second = git('commit-tree', tree(commit + '^{tree}'), '-p', first, '-m', 'checked')
     git('update-ref', 'refs/own-checks', second)
-    git('bundle', 'create', '--quiet', str(file), 'refs/own-checks')
+    # Quick rather than small: a third of the time for a sixth more to send.
+    git('-c', 'pack.window=0', '-c', 'pack.compression=1', 'bundle', 'create', '--quiet', str(file), 'refs/own-checks')
     git('update-ref', '-d', 'refs/own-checks')
     return first, second
 

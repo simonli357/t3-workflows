@@ -9,6 +9,7 @@
 The checks run like on GitHub's machines: with an empty home, a short temporary folder and none of this computer's settings,
 so that they neither see nor touch the accounts and data here. When own_checks.py goes away, the lane reads the end of its
 input and everything it started ends. Python 3.8 or newer, nothing else."""
+import errno
 import fcntl
 import hashlib
 import json
@@ -83,6 +84,16 @@ def node(folder, version):
     return folder / name / 'bin'
 
 
+def link(one, other):
+    """A second name for a file. One in the package store can already have as many names as the disk allows; that is copied."""
+    try:
+        os.link(one, other)
+    except OSError as error:
+        if error.errno != errno.EMLINK:
+            raise
+        shutil.copy2(one, other)
+
+
 def prepare(folder, number):
     """A checkout with packages for this worker. The first worker makes `base`; each then has the same files under names of its
     own, because vitest's cache and the generated files of two workers must not meet."""
@@ -118,7 +129,7 @@ def prepare(folder, number):
     if not (mine / 'copied').exists():
         shutil.rmtree(str(mine), ignore_errors=True)
         mine.mkdir()
-        run(['cp', '-a', '--link', base, mine / 'source'])
+        shutil.copytree(str(base), str(mine / 'source'), symlinks=True, copy_function=link)
         run(['git', '-C', mine / 'source', 'checkout-index', '--all', '--force', '--quiet'])
         (mine / 'copied').touch()
     step('copy')
