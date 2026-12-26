@@ -27,6 +27,8 @@ part, _, share = os.environ['CHECK_PART'].partition(' ')
 base = Path(os.environ['CHECK_RESULTS']) / hashlib.sha256('\0'.join([os.environ['CHECK_PART'], *args]).encode()).hexdigest()[:12]
 record, output, results = (base.with_suffix(end) for end in ('.json', '.log', '.tests'))
 env = {**os.environ, 'PATH': os.environ['PATH'].split(os.pathsep, 1)[1]}
+if part == 'knip':
+    env['NODE_OPTIONS'] = '--max-old-space-size=4096'  # Node's own limit is 2 GB on a computer with 8, and knip can need more
 
 
 def part_of(call):
@@ -121,7 +123,7 @@ def main():
     elif share:
         return 0
     else:
-        code = call(args)
+        code = call([*args, *LIMITS] if args[:2] == ['test', 'run'] else args)
     if code:
         text = output.read_text(errors='replace')
         cause = re.sub(r'\x1b\[[0-9;]*m', '', cause + '\n'.join(text.strip().splitlines()[-15:]) + f'\n(exit {code})')
