@@ -18,7 +18,6 @@ from pathlib import Path
 import queue
 import random
 import re
-import resource
 import shlex
 import shutil
 import signal
@@ -268,6 +267,23 @@ def worker(folder, number):
         say(part(folder, source, ready, temporary, orders.get()))
 
 
+class Memory(threading.Thread):
+    """The most memory that this worker's programs have held together, without the files that the system keeps in memory."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.most, self.done = 0, threading.Event()
+        self.stat = Path('/sys/fs/cgroup' + Path('/proc/self/cgroup').read_text().split('::')[-1].strip()) / 'memory.stat'
+
+    def run(self):
+        while not self.done.wait(1):
+            try:
+                held = dict(line.split() for line in self.stat.read_text().splitlines())
+            except OSError:
+                return
+            self.most = max(self.most, int(held['anon']) + int(held['shmem']))
+
+
 def part(folder, source, ready, temporary, order):
     """One job of the checks: upstream's check:changed with the vp beside this file, which runs only this part's calls."""
     results, started = Path(tempfile.mkdtemp(dir=temporary)), time.time()
@@ -284,14 +300,16 @@ def part(folder, source, ready, temporary, order):
     cores = sorted(os.sched_getaffinity(0))
     # The type checks take more memory with every core they see: as many as on GitHub's machines, which PARTS is measured on.
     few = random.sample(cores, min(2, len(cores))) if order['part'].startswith('types') else cores
+    memory = Memory()
+    memory.start()
     code, output = start([ready['bin'] + '/node', 'scripts/check-changed.ts', order['base'], '--compact'], cwd=str(source), env=env,
                          preexec_fn=lambda: os.sched_setaffinity(0, few))
+    memory.done.set()
     files = {file.name: file.read_text(errors='replace')[-2000000:] for file in results.iterdir() if file.suffix in ('.json', '.log')}
     shutil.rmtree(str(results), ignore_errors=True)
     return {'part': order['part'], 'code': code or int(SEEN in output), 'seconds': round(time.time() - started), 'files': files,
             'output': output[-3000:],
-            # The most that one program has held so far, in GB: a guide for the memory a part needs.
-            'largest': round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1)}
+            'memory': round(memory.most / 2 ** 30, 1)}
 
 
 if __name__ == '__main__':

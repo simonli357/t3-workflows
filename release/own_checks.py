@@ -256,7 +256,7 @@ def serve(checks, computer, number, gb, base, say):
                 answer = heard()
                 if 'lost' not in answer:
                     say(f'{name}: {run["part"]} {"failed" if answer["code"] else "passed"} after {answer["seconds"]} s, '
-                        f'largest program {answer["largest"]} GB')
+                        f'at most {answer["memory"]} of {gb} GB')
                     with checks.changed:
                         checks.give(run, answer)
                     run = None
