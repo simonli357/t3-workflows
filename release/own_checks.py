@@ -117,17 +117,23 @@ class Computer:
         return subprocess.run(self.command(*args), input=data, capture_output=True, timeout=max(5, timeout))
 
     def bring(self, files, base, mark, left):
-        """Our files in its folder, unless they are there. The mark comes last, so that half a copy is not taken for a whole.
-        When the checkouts of all its workers have the base, only our changes go there."""
-        if self.call('test', '-e', f'{self.folder}/checks/{mark}').returncode == 0:
+        """Our files in its folder, unless they are there: `checks/mark` says which. It is emptied first and written last, so that
+        half a copy is not taken for a whole. When the checkouts of all its workers have the base, only our changes go there."""
+        there = self.call('cat', f'{self.folder}/checks/mark').stdout.decode(errors='replace').strip()
+        if there == mark:
             return
         if all(self.call('git', '-C', f'{self.folder}/lane{n}', 'cat-file', '-e', base).returncode == 0 for n in range(len(self.workers))):
-            files = {**files, 'source.bundle': small(files['source.bundle'])}
+            files, mark = {**files, 'source.bundle': small(files['source.bundle'])}, mark + ' changes'
+            if there == mark:
+                return
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode='w') as tar:
+            tar.addfile(tarfile.TarInfo('checks/mark'))
             for name, file in files.items():
                 tar.add(file, name)
-            tar.addfile(tarfile.TarInfo(f'checks/{mark}'))
+            last = tarfile.TarInfo('checks/mark')
+            last.size = len(mark)
+            tar.addfile(last, io.BytesIO(mark.encode()))
         self.call('mkdir', '-p', self.folder)
         for last in (False, False, True):  # a connection may drop, or be refused for a moment
             try:
@@ -232,6 +238,11 @@ def serve(checks, computer, number, gb, base, say):
         with checks.changed:
             if checks.changed.wait_for(checks.over, wait):
                 return
+        if wait:
+            try:
+                computer.bring_again()  # a checkout that could not be brought up to date is gone, and its base with it
+            except Exception as error:
+                say(f'{computer.name}, worker {number}: {error}')
         queue = [word.format(gb=gb) for word in computer.queue]
         station = f'{computer.folder}/checks/station.py'
         command = computer.command('python3', station, 'lane', computer.folder, number, *queue, 'python3', station, 'worker', computer.folder, number)
@@ -259,6 +270,8 @@ def serve(checks, computer, number, gb, base, say):
                 if 'lost' not in answer:
                     say(f'{name}: {run["part"]} {"failed" if answer["code"] else "passed"} after {answer["seconds"]} s, '
                         f'at most {answer["memory"]} of {gb} GB')
+                    if answer['code']:
+                        say('\n'.join(r['cause'][-1500:] for r in records(answer).values() if not r['passed']) or answer['output'][-1500:])
                     with checks.changed:
                         checks.give(run, answer)
                     run = None
@@ -334,7 +347,13 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
                 computer.folder = folders.get(computer.name) or f'{make_folder(computer.name)}/{WORD}'
                 folders[computer.name] = computer.folder
                 folders_file.write_text(json.dumps(folders))
-            computer.bring(files, base_commit, mark, lambda: checks.limit - time.time())
+            one = threading.Lock()
+
+            def bring():
+                with one:
+                    computer.bring(files, base_commit, mark, lambda: checks.limit - time.time())
+            computer.bring_again = bring
+            bring()
             say(f'{computer.name}: has the source after {time.time() - started:.0f} s')
         except Exception as error:
             computer.said.append(str(error)[-600:])

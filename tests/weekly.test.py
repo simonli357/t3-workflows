@@ -409,6 +409,17 @@ exit 0
         code, calls = self.weekly()
         self.assertEqual((code, len(self.files_tested(calls))), (0, 2))
 
+    def test_a_checkout_that_was_damaged_is_made_again(self):
+        self.on_our_own({'name': 'laptop', 'workers': [8]})
+        self.plan([], {'a.test.ts': ['failed'] * 4})
+        self.assertEqual(self.weekly()[0], 1)
+        self.commit(self.ours, 'fix: third', {'third.ts': ''})
+        lane = self.lab / 'laptop/lane0'
+        self.assertTrue(lane.exists())  # it stays for the next run, which gets only our changes
+        (lane / '.git/index.lock').touch()
+        code, calls = self.weekly()
+        self.assertEqual((code, len(self.files_tested(calls))), (0, 2))
+
     def test_no_computer_left_ends_the_run_at_once_and_says_why(self):
         self.on_our_own({'name': 'laptop', 'queue': ['sh', '-c', 'echo no memory; exit 3']})
         self.assertEqual((self.weekly()[0], self.waits), (1, []))
