@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'release'))
 import own_checks
@@ -18,6 +19,9 @@ class ShareTests(unittest.TestCase):
     """Who does which part, for workers that ask one after the other."""
 
     def checks(self, parts, *computers, done=()):
+        sizes = patch.dict(own_checks.PARTS, {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 3), 'i18n': (16, 3), 'tests': (240, 4)})
+        sizes.start()
+        self.addCleanup(sizes.stop)
         self.computers = [own_checks.Computer({'name': str(i), 'queue': [], 'workers': w}) for i, w in enumerate(computers)]
         checks = own_checks.Checks(parts, time.time() + 60, {part: result() for part in done})
         checks.sizes = [gb for workers in computers for gb in workers]

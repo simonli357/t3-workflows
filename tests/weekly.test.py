@@ -378,7 +378,7 @@ exit 0
         (self.lab / 'refused').touch()
         config = json.loads((self.lab / 'config.json').read_text())
         config['upstream'].update(computers=[{'name': c['name']} for c in computers], ownChecks=[
-            {'queue': ['env'], 'workers': [8, 4], 'folder': str(self.lab / c['name'])} | c for c in computers])
+            {'queue': ['env'], 'workers': [8, 5], 'folder': str(self.lab / c['name'])} | c for c in computers])
         (self.lab / 'config.json').write_text(json.dumps(config))
         tools = self.lab / 'home/.local/opt/node-v26.8.2-linux-x64/bin'
         tools.mkdir(parents=True)
