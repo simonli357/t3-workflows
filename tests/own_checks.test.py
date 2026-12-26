@@ -1,5 +1,7 @@
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -71,6 +73,20 @@ class ShareTests(unittest.TestCase):
         self.assertFalse(checks.over())
         checks.give(fast, result())
         self.assertEqual(checks.results['knip']['computer'], '1')
+
+
+STATION = Path(__file__).resolve().parents[1] / 'release/weekly-checks/station.py'
+
+
+class StationTests(unittest.TestCase):
+    def test_what_a_program_started_ends_with_it_also_in_a_group_of_its_own(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid = Path(folder) / 'pid'
+            script = f"setsid sh -c 'echo $$ > {pid}; exec sleep 300' > /dev/null 2>&1 & while [ ! -s {pid} ]; do sleep 0.1; done"
+            code = f"import sys; sys.path.insert(0, {str(STATION.parent)!r}); import station; station.adopt(); print(station.start(['sh', '-c', {script!r}]))"
+            done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.stdout.strip(), "(0, '')", done.stderr)
+            self.assertFalse(Path(f'/proc/{pid.read_text().strip()}').exists())
 
 
 if __name__ == '__main__':

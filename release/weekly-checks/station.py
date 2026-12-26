@@ -9,6 +9,7 @@
 The checks run like on GitHub's machines: with an empty home, a short temporary folder and none of this computer's settings,
 so that they neither see nor touch the accounts and data here. When own_checks.py goes away, the lane reads the end of its
 input and everything it started ends. Python 3.8 or newer, nothing else."""
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -32,17 +33,17 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 ROOM = 8  # GB on the disk for the checkouts and their packages, with 3 to spare for everybody else
 SEEN = 'Nothing changed since the last passing run'
-running = []  # the program that the worker has started, for the end
+leaving = threading.Event()  # this worker ends
 
 
 def start(args, **kwargs):
-    """Runs a program with everything it starts in a group of its own; its exit code and output."""
+    """Runs a program and ends what it leaves running; its exit code and output."""
     child = subprocess.Popen([str(a) for a in args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              start_new_session=True, **kwargs)
-    running.append(child)
     output = child.communicate()[0].decode(errors='replace')
-    end(child)  # what it left running
-    running.remove(child)
+    if leaving.is_set():
+        time.sleep(60)  # it ends within a moment; a program ended for that has not failed
+    end_all()
     return child.returncode, re.sub(r'\x1b\[[0-9;]*m', '', output)
 
 
@@ -50,6 +51,39 @@ def run(args, **kwargs):
     code, output = start(args, **kwargs)
     if code:
         raise RuntimeError('{} failed (exit {}):\n{}'.format(' '.join(shlex.quote(str(a)) for a in args[:4]), code, output[-2500:]))
+
+
+def adopt():
+    """What loses its parent below this worker stays below it, so that end_all finds it."""
+    ctypes.CDLL(None).prctl(36, 1)  # PR_SET_CHILD_SUBREAPER
+
+
+def end_all():
+    """Ends everything below this worker. The checks start their programs in groups of their own, so a group is not enough."""
+    while True:
+        parents = {}
+        for stat in Path('/proc').glob('[0-9]*/stat'):
+            try:
+                state, parent = stat.read_text().rsplit(')', 1)[1].split()[:2]
+            except (OSError, ValueError):
+                continue  # it has just ended
+            if state != 'Z':
+                parents[int(stat.parent.name)] = int(parent)
+        mine = {os.getpid()}
+        while True:
+            more = {pid for pid, parent in parents.items() if parent in mine} - mine
+            if not more:
+                break
+            mine |= more
+        mine.remove(os.getpid())
+        if not mine:
+            return
+        for pid in mine:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.1)
 
 
 def end(process):
@@ -152,7 +186,11 @@ def lane(folder, number, command):
 
     def stop(*_):
         for one in link:
-            one.shutdown(socket.SHUT_RDWR)  # the worker reads the end; a step in WSL is not in the queue's own group
+            one.shutdown(socket.SHUT_RDWR)  # the worker reads the end, and only it knows all that it started
+            try:
+                process.wait(6)
+            except subprocess.TimeoutExpired:
+                pass
         end(process)
         os._exit(0)
 
@@ -194,16 +232,22 @@ def worker(folder, number):
     def say(message):
         link.sendall(json.dumps(message).encode() + b'\n')
 
+    def leave(*_):
+        leaving.set()
+        end_all()
+        shutil.rmtree(temporary, ignore_errors=True)
+        os._exit(0)
+
+    adopt()
+    signal.signal(signal.SIGTERM, leave)
+
     def listen():
         try:
             for line in link.makefile('rb'):
                 orders.put(json.loads(line))
         except OSError:
             pass
-        for child in list(running):  # nobody listens any more
-            end(child)
-        shutil.rmtree(temporary, ignore_errors=True)
-        os._exit(0)
+        leave()  # nobody listens any more
 
     threading.Thread(target=listen, daemon=True).start()
     try:
