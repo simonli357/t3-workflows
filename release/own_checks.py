@@ -32,6 +32,7 @@ WORD = 't3-weekly-checks'  # the folder's name, by which a queue can know these 
 # Seconds that a part takes on GitHub's machines, and the memory it needs in GB; for a part that is not here, OTHER.
 PARTS = {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 3), 'i18n': (16, 3), 'rest': (50, 3), 'tests': (240, 4)}
 OTHER = (60, 4)
+LONGEST = 600  # seconds for one part
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
        # One connection for all: a busy computer refuses some of many, and each takes seconds.
        '-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', f'ControlPath=/tmp/t3-checks-{os.getpid()}-%C']
@@ -42,7 +43,19 @@ def needs(part):
     return PARTS.get(part) or PARTS.get(part.split()[0]) or OTHER
 
 
-def pack(src, commit, base, file):
+def queued(queue, command, seconds):
+    """Whether a program passed in time in a queue. On a busy computer one outside it gets a small share of the processors."""
+    process = subprocess.Popen([word.format(gb=1) for word in queue] + command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        return not process.wait(seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        return False
+
+
+def pack(src, commit, base, file, queue=None):
     """A bundle with one commit for each of the two trees; the name of the first. The same trees give the same commits."""
     env = {**os.environ, **{f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER')
                             for what, value in (('NAME', 'checks'), ('EMAIL', 'checks@localhost'), ('DATE', '2000-01-01T00:00:00Z'))}}
@@ -71,7 +84,10 @@ def pack(src, commit, base, file):
     second = git('commit-tree', tree(commit + '^{tree}'), '-p', first, '-m', 'checked')
     git('update-ref', 'refs/own-checks', second)
     # Quick rather than small: a third of the time for a sixth more to send.
-    git('-c', 'pack.window=0', '-c', 'pack.compression=1', 'bundle', 'create', '--quiet', str(file), 'refs/own-checks')
+    create = ['-c', 'pack.window=0', '-c', 'pack.compression=1', 'bundle', 'create', '--quiet', str(file), 'refs/own-checks']
+    file.parent.mkdir(exist_ok=True)
+    if not (queue and queued(queue, ['git', '-C', str(src), *create], 120)):
+        git(*create)
     git('update-ref', '-d', 'refs/own-checks')
     return first, second
 
@@ -223,7 +239,7 @@ def serve(checks, computer, number, gb, base, say):
                     left = checks.limit - time.time()
                     first = checks.first.get(run['part'])
                 env = {**computer.env, **(again(first) if first else {})}
-                order = {'part': run['part'], 'base': base, 'seconds': max(20, min(600, round(left - 10))), 'env': env}
+                order = {'part': run['part'], 'base': base, 'seconds': max(20, min(LONGEST, round(left - 10))), 'env': env}
                 process.stdin.write(json.dumps(order).encode() + b'\n')
                 process.stdin.flush()
                 answer = heard()
@@ -277,9 +293,10 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
     """Runs the parts that have not passed yet for this commit and returns one line about where they ran, and for each part that
     has no result why. `out/results` then holds the records as GitHub's artifacts do."""
     out.mkdir(parents=True, exist_ok=True)
-    computers, results = [Computer(e) for e in entries], out / 'results'
-    bundle, passed_file = out / 'source.bundle', out / 'passed.json'
-    base_commit, checked = pack(src, commit, base, bundle)
+    computers, results, started = [Computer(e) for e in entries], out / 'results', time.time()
+    bundle, passed_file = out / WORD / 'source.bundle', out / 'passed.json'
+    base_commit, checked = pack(src, commit, base, bundle, next((c.queue for c in computers if not c.ssh), None))
+    say(f'The source is packed after {time.time() - started:.0f} s')
     (out / 'commit').write_text(checked)
     files = {'source.bundle': bundle, 'checks/commit': out / 'commit',
              **{f'checks/{name}': HERE / name for name in ('vp', 'times.json', 'station.py')}}
@@ -288,7 +305,7 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
     done = {part: r for part, r in known.get('results', {}).items() if part in parts} if known.get('mark') == mark else {}
     folders_file = out / 'folders.json'
     folders = json.loads(folders_file.read_text()) if folders_file.exists() else {}
-    checks, started = Checks(parts, limit, done), time.time()
+    checks = Checks(parts, limit, done)
     checks.sizes = [gb for c in computers for gb in c.workers]
 
     def join(computer):
