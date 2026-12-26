@@ -69,7 +69,7 @@ class CopyTests(unittest.TestCase):
 # little that later steps need. "faults" holds [part of a call, output, times left] and "tests" the coming
 # results of each test file; both are used up as the calls come.
 TOOL = '''#!/usr/bin/env python3
-import json, os, subprocess, sys, tarfile, zipfile
+import fcntl, json, os, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 lab, me, args = Path(LAB), Path(sys.argv[0]).name, sys.argv[1:]
 call = ' '.join([me, *args])
@@ -79,9 +79,11 @@ if me == 'notify-send':
     sys.exit()
 def pop(name, change):
     file = lab / name
-    state = json.loads(file.read_text())
-    result = change(state)
-    file.write_text(json.dumps(state))
+    with (lab / 'pop.lock').open('w') as lock:  # our own computers run several parts at the same time
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(file.read_text())
+        result = change(state)
+        file.write_text(json.dumps(state))
     return result
 def fault(faults):
     for f in faults:
@@ -441,6 +443,21 @@ exit 0
         self.assertIn('a.test.ts: it works: Error: failed', self.state('weekly-failed.json')['failure'])
         code, calls = self.weekly()
         self.assertEqual((code, self.count(calls, 'effect-tsgo'), self.files_tested(calls)), (0, 0, ['a.test.ts']))
+
+    def test_what_passed_on_our_computers_counts_for_the_same_files_in_another_commit(self):
+        self.on_our_own({'name': 'laptop'})
+        git = lambda *args: subprocess.run(['git', '-C', self.checkout, '-c', 'user.name=a', '-c', 'user.email=a@example.com', *args],
+                                           capture_output=True, text=True, check=True).stdout.strip()
+        base, commits = git('rev-parse', 'HEAD'), []
+        self.commit(self.checkout, 'fix: third', {'third.ts': ''})
+        for message in ('one', 'two'):
+            git('commit', '--amend', '--quiet', '-m', message)
+            commits.append(git('rev-parse', 'HEAD'))
+        tested = []
+        for commit in commits:
+            code, calls = self.weekly('--check', commit, base, '--job', str(self.lab / commit))
+            tested.append((code, len(self.files_tested(calls))))
+        self.assertEqual(tested, [(0, 2), (0, 0)])
 
     def files_tested(self, calls):
         return [c.split(' --')[0].removeprefix('vp test run ') for c in calls if c.startswith('vp test run')]

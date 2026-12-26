@@ -142,7 +142,9 @@ When GitHub starts no jobs, as when the month's minutes are used up, the run tak
 (`release/own_checks.py`), with 15 minutes of their own for all of it. `upstream.ownChecks`
 lists those computers, each with the command of its queue for heavy work and the memory of each worker; the top of that file
 names the keys. The first worker that its queue starts takes the longest part, so a computer that is busy, short of memory or
-gone leaves its parts to the others. A part that failed runs once more, alone on its computer. On a Windows computer
+gone leaves its parts to the others. A part that failed runs once more, alone on its computer. What passed is kept in the
+state folder and counts for every later run with the same files, base and checks, so a check on the evening before saves
+the time of the run itself. On a Windows computer
 these parts run in its Linux; the trial of the Windows runtime below stays on Windows itself. The word
 `t3-weekly-checks` is in every command, for a queue that can let named work go first. Each worker keeps its
 checkout for the next run in the computer's `folder` there. A new one takes minutes, on a busy computer most of the 15, so

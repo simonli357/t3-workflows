@@ -303,6 +303,10 @@ def rebase(src, parts, target, target_name, report):
     run(['node', HERE.parent / 'bin/check-private.mjs', src, f'{target}..HEAD'])
 
 
+def state_of(cfg):
+    return Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
+
+
 def check(cfg, src, job, target, report):
     """Upstream's checks of what our patches change, on GitHub's machines (weekly-checks/checks.yml), so that they
     take as long on a busy computer as on an idle one. Their result is there within CHECKS seconds, always: a passing
@@ -408,16 +412,18 @@ def check_once(cfg, src, job, target, report, limit):
 
 
 def check_here(cfg, src, job, target, report):
-    """The same parts on our own computers. A part that passed for this commit is not run again."""
+    """The same parts on our own computers. A part that passed for the same files is not run again."""
     own = {c['name']: c for c in cfg['computers']}
     entries = [{**{k: v for k, v in own[c['name']].items() if k in ('ssh', 'repo')}, **c} for c in cfg['ownChecks']]
     out = job / 'outputs/checks' / report['commit'][:12] / 'own'
     parts = re.search(r'^ +part: \[(.+)\]$', (HERE / 'weekly-checks/checks.yml').read_text(), re.M)[1].split(', ')
+    parts = [p for p in parts if not p.startswith('tests')] + [f'tests {n + 1}/{own_checks.SHARES}' for n in range(own_checks.SHARES)]
 
     def folder(name):
         return remote_job(own[name], 'T3 weekly update checks') if own[name].get('ssh') else job
 
-    where, missing = own_checks.check(entries, folder, src, report['commit'], target, parts, out, time.time() + CHECKS, log)
+    where, missing = own_checks.check(entries, folder, src, report['commit'], target, parts, out,
+                                       state_of(cfg) / 'checks', time.time() + CHECKS, log)
     log(f'The checks ran on {where}')
     judge(report, out / 'results', where, {part: lambda cause=cause: cause for part, cause in missing.items()})
 
@@ -904,7 +910,7 @@ def main():
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
     args = p.parse_args()
     cfg = read(CONFIG)['upstream']
-    state = Path(os.path.expanduser(cfg.get('stateDirectory', '~/.local/state/t3-workflows/upstream')))
+    state = state_of(cfg)
     state.mkdir(parents=True, exist_ok=True)
     if args.check:
         if not args.job:

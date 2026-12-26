@@ -7,7 +7,7 @@
   shell    for a Windows computer: what starts a program in its Linux, such as ["wsl", "-d", "NAME", "-e"]
   folder   where the checks live there and keep their checkouts for the next run, best on the disk of the package store: a new
            checkout takes minutes. Without it they get a workenv job, which needs room for 5 GB and is emptied after they passed
-  env      settings for the checks there, such as VITEST_MAX_WORKERS
+  env      settings for the checks there; without VITEST_MAX_WORKERS a worker runs one test file at a time for every 2 GB
 
 Every worker asks its computer's queue at once. The first that starts takes the longest part, and so on, so a computer that is
 busy, short of memory or gone does less and the others do its part. A part that failed runs once more when nothing else of ours
@@ -31,7 +31,8 @@ import time
 HERE = Path(__file__).resolve().parent / 'weekly-checks'
 WORD = 't3-weekly-checks'  # the folder's name, by which a queue can know these checks
 # Seconds that a part takes on GitHub's machines, and the memory it needs in GB; for a part that is not here, OTHER.
-PARTS = {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 5), 'i18n': (16, 3), 'rest': (50, 3), 'tests': (240, 5)}
+PARTS = {'types': (136, 5), 'types ChatView': (34, 8), 'knip': (40, 5), 'i18n': (16, 3), 'rest': (50, 3), 'tests': (120, 5)}
+SHARES = 10  # of the tests: twice GitHub's five, so that a busy computer finishes one in time and less is lost with one
 OTHER = (60, 4)
 LONGEST = 600  # seconds for one part
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
@@ -262,7 +263,7 @@ def serve(checks, computer, number, gb, base, say):
                         return
                     left = checks.limit - time.time()
                     first = checks.first.get(run['part'])
-                env = {**computer.env, **(again(first) if first else {})}
+                env = {'VITEST_MAX_WORKERS': str(max(2, gb // 2)), **computer.env, **(again(first) if first else {})}
                 order = {'part': run['part'], 'base': base, 'seconds': max(20, min(LONGEST, round(left - 10))), 'env': env}
                 process.stdin.write(json.dumps(order).encode() + b'\n')
                 process.stdin.flush()
@@ -315,26 +316,34 @@ def finish(process):
         process.wait()
 
 
-def check(entries, make_folder, src, commit, base, parts, out, limit, say):
-    """Runs the parts that have not passed yet for this commit and returns one line about where they ran, and for each part that
-    has no result why. `out/results` then holds the records as GitHub's artifacts do."""
+def check(entries, make_folder, src, commit, base, parts, out, kept, limit, say):
+    """Runs the parts that have not passed yet and returns one line about where they ran, and for each part that has no result
+    why. What passed is in the folder `kept` for every later run with the same files, base and checks, also under the name of
+    another commit. `out/results` then holds the records as GitHub's artifacts do."""
     out.mkdir(parents=True, exist_ok=True)
     computers, results, started = [Computer(e) for e in entries], out / 'results', time.time()
-    bundle, passed_file = out / WORD / 'source.bundle', out / 'passed.json'
+    bundle = out / WORD / 'source.bundle'
     base_commit, checked = pack(src, commit, base, bundle, next((c.queue for c in computers if not c.ssh), None))
     say(f'The source is packed after {time.time() - started:.0f} s')
     (out / 'commit').write_text(checked)
     files = {'source.bundle': bundle, 'checks/commit': out / 'commit',
              **{f'checks/{name}': HERE / name for name in ('vp', 'times.json', 'station.py')}}
     mark = hashlib.sha256(b''.join(hashlib.sha256(f.read_bytes()).digest() for n, f in files.items() if f != bundle)).hexdigest()[:16]
+    kept.mkdir(parents=True, exist_ok=True)
+    passed_file = kept / f'{mark}.json'
     known = json.loads(passed_file.read_text()) if passed_file.exists() else {}
-    done = {part: r for part, r in known.get('results', {}).items() if part in parts} if known.get('mark') == mark else {}
+    done = {part: r for part, r in known.items() if part in parts}
+    if done:
+        say(f'Passed before with the same files: {", ".join(done)}')
+    for old in sorted(kept.glob('*.json'), key=lambda f: -f.stat().st_mtime)[9:]:
+        if old != passed_file:
+            old.unlink()
     folders_file = out / 'folders.json'
     folders = json.loads(folders_file.read_text()) if folders_file.exists() else {}
 
     def keep(passed):
         new = passed_file.with_suffix('.new')
-        new.write_text(json.dumps({'mark': mark, 'results': passed}))
+        new.write_text(json.dumps(passed))
         new.replace(passed_file)
 
     checks = Checks(parts, limit, done, keep)
