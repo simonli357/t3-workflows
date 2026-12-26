@@ -87,7 +87,7 @@ def pack(src, commit, base, file, queue=None):
     # Quick rather than small: a third of the time for a sixth more to send.
     create = ['-c', 'pack.window=0', '-c', 'pack.compression=1', 'bundle', 'create', '--quiet', str(file), 'refs/own-checks']
     file.parent.mkdir(exist_ok=True)
-    if not (queue and queued(queue, ['git', '-C', str(src), *create], 120)):
+    if not (queue and queued(queue, ['git', '-C', str(src), *create], 60)):
         git(*create)
     git('update-ref', '-d', 'refs/own-checks')
     return first, second
