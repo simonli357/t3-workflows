@@ -79,6 +79,11 @@ def end_all():
             mine |= more
         mine.remove(os.getpid())
         if not mine:
+            try:
+                while os.waitpid(-1, os.WNOHANG)[0]:  # those that came to this worker when they lost their parent
+                    pass
+            except ChildProcessError:
+                pass
             return
         for pid in mine:
             try:

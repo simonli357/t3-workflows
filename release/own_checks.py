@@ -89,8 +89,14 @@ def pack(src, commit, base, file, queue=None):
     file.parent.mkdir(exist_ok=True)
     if not (queue and queued(queue, ['git', '-C', str(src), *create], 60)):
         git(*create)
+    if first != second:  # for a computer that has the base from an earlier run
+        git('bundle', 'create', '--quiet', str(small(file)), 'refs/own-checks', '^' + first)
     git('update-ref', '-d', 'refs/own-checks')
     return first, second
+
+
+def small(bundle):
+    return bundle.with_name('changes.bundle')
 
 
 class Computer:
@@ -110,10 +116,13 @@ class Computer:
     def call(self, *args, data=None, timeout=120):
         return subprocess.run(self.command(*args), input=data, capture_output=True, timeout=max(5, timeout))
 
-    def bring(self, files, mark, left):
-        """Our files in its folder, unless they are there. The mark comes last, so that half a copy is not taken for a whole."""
+    def bring(self, files, base, mark, left):
+        """Our files in its folder, unless they are there. The mark comes last, so that half a copy is not taken for a whole.
+        When the checkouts of all its workers have the base, only our changes go there."""
         if self.call('test', '-e', f'{self.folder}/checks/{mark}').returncode == 0:
             return
+        if all(self.call('git', '-C', f'{self.folder}/lane{n}', 'cat-file', '-e', base).returncode == 0 for n in range(len(self.workers))):
+            files = {**files, 'source.bundle': small(files['source.bundle'])}
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode='w') as tar:
             for name, file in files.items():
@@ -317,7 +326,7 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
                 computer.folder = folders.get(computer.name) or f'{make_folder(computer.name)}/{WORD}'
                 folders[computer.name] = computer.folder
                 folders_file.write_text(json.dumps(folders))
-            computer.bring(files, mark, lambda: checks.limit - time.time())
+            computer.bring(files, base_commit, mark, lambda: checks.limit - time.time())
             say(f'{computer.name}: has the source after {time.time() - started:.0f} s')
         except Exception as error:
             computer.said.append(str(error)[-600:])
