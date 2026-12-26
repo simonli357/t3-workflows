@@ -5,7 +5,8 @@
   queue    the command that runs a program when this computer has room for it, with {gb} for the memory it asks for
   workers  the memory of each worker in GB; a worker does one part after the other
   shell    for a Windows computer: what starts a program in its Linux, such as ["wsl", "-d", "NAME", "-e"]
-  folder   where the checks live there; without it they get a workenv job, whose folder must be on a disk with room for 5 GB
+  folder   where the checks live there and keep their checkouts for the next run, best on the disk of the package store: a new
+           checkout takes minutes. Without it they get a workenv job, which needs room for 5 GB and is emptied after they passed
   env      settings for the checks there, such as VITEST_MAX_WORKERS
 
 Every worker asks its computer's queue at once. The first that starts takes the longest part, and so on, so a computer that is
@@ -97,6 +98,7 @@ class Computer:
         self.name, self.ssh, self.shell = entry['name'], entry.get('ssh'), entry.get('shell', [])
         self.queue, self.workers, self.env = entry['queue'], entry['workers'], entry.get('env', {})
         self.folder, self.busy, self.alone, self.said = entry.get('folder'), 0, False, []
+        self.keeps = bool(self.folder)
 
     def command(self, *args):
         args = [str(a) for a in args]
@@ -357,7 +359,7 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
                                                        for c in computers))
     if len(checks.results) == len(parts) and not any(r['code'] for r in checks.results.values()):
         for computer in computers:  # 5 GB on each that nobody needs any more
-            if computer.folder:
+            if computer.folder and not computer.keeps:
                 subprocess.Popen(computer.command('python3', f'{computer.folder}/checks/station.py', 'clean', computer.folder),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     where = {c.name: [p for p in parts if checks.results.get(p, {}).get('computer') == c.name] for c in computers}

@@ -2,14 +2,13 @@
 """What own_checks.py runs on each of our computers, in a folder that holds source.bundle and this folder as `checks`.
 
   lane FOLDER N QUEUE...   asks the queue for heavy work for one worker and passes lines between it and own_checks.py
-  worker FOLDER N          what the queue starts: the first one here unpacks the commit and installs its packages, then each
-                           does one part of the checks after the other, in one place in the queue
+  worker FOLDER N          what the queue starts: unpacks the commit, installs its packages and does one part
+                           of the checks after the other, in one place in the queue
   clean FOLDER             removes the checkouts
 
 The checks run like on GitHub's machines: with an empty home, a short temporary folder and none of this computer's settings,
 so that they neither see nor touch the accounts and data here. When own_checks.py goes away, the lane reads the end of its
 input and everything it started ends. Python 3.8 or newer, nothing else."""
-import errno
 import fcntl
 import hashlib
 import json
@@ -84,61 +83,56 @@ def node(folder, version):
     return folder / name / 'bin'
 
 
-def link(one, other):
-    """A second name for a file. One in the package store can already have as many names as the disk allows; that is copied."""
-    try:
-        os.link(one, other)
-    except OSError as error:
-        if error.errno != errno.EMLINK:
-            raise
-        shutil.copy2(one, other)
-
-
 def prepare(folder, number):
-    """A checkout with packages for this worker. The first worker makes `base`; each then has the same files under names of its
-    own, because vitest's cache and the generated files of two workers must not meet."""
-    commit, base, mine, took = (HERE / 'commit').read_text(), folder / 'base', folder / 'lane{}'.format(number), {}
-    ready, last = folder / 'ready.json', [time.time()]
+    """This worker's own checkout with packages: vitest's cache and the generated files of two workers must not meet. It stays for
+    the next run, which then only brings it up to date: a new one takes minutes, and on a busy computer most of the time there is."""
+    mine, bundle, took, last = folder / 'lane{}'.format(number), folder / 'source.bundle', {}, [time.time()]
 
     def step(name):
         took[name], last[0] = round(time.time() - last[0]), time.time()
 
-    with (folder / 'prepare.lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        step('waiting')
-        if not ready.exists() or json.loads(ready.read_text())['commit'] != commit:
-            clean(folder)
-            free = shutil.disk_usage(str(folder)).free / 2 ** 30
-            if free < ROOM:
-                raise RuntimeError('only {:.1f} GB free on the disk, and the checks need {}'.format(free, ROOM))
-            run(['git', 'init', '--quiet', base])
-            run(['git', '-C', base, 'fetch', '--quiet', folder / 'source.bundle', 'refs/own-checks'])
-            run(['git', '-C', base, 'checkout', '--quiet', 'FETCH_HEAD'])
-            step('source')
-            package = json.loads((base / 'package.json').read_text())
+    def update():
+        run(['git', '-C', mine, 'fetch', '--quiet', bundle, 'refs/own-checks'])
+        run(['git', '-C', mine, 'checkout', '--quiet', '--force', '--detach', 'FETCH_HEAD'])
+        run(['git', '-C', mine, 'clean', '-ffdxq', '-e', 'node_modules'])
+        for modules in (mine / 'node_modules', *mine.glob('*/*/node_modules')):  # what earlier checks left there
+            for cache in ('.cache', '.vite', '.vite-temp', '.vitest'):
+                shutil.rmtree(str(modules / cache), ignore_errors=True)
+        step('source')
+        package = json.loads((mine / 'package.json').read_text())
+        with (folder / 'prepare.lock').open('w') as lock:  # Node and the browser are for all workers
+            fcntl.flock(lock, fcntl.LOCK_EX)
             bin = node(folder, package['engines']['node'])
-            env = dict(os.environ, PATH='{}:{}'.format(bin, os.environ['PATH']), CI='true')
-            # The packages come from this computer's own store, which the empty home of the checks would hide.
-            run([bin / 'npx', '--yes', package['packageManager'].split('+')[0], 'install', '--frozen-lockfile', '--prefer-offline'],
-                cwd=str(base), env=env)
-            step('packages')
-            run([bin / 'node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=str(base), env=env)
-            step('browser')
-            (folder / 'home').mkdir(exist_ok=True)
-            ready.write_text(json.dumps({'commit': commit, 'bin': str(bin), 'browsers': str(Path.home() / '.cache/ms-playwright')}))
-    if not (mine / 'copied').exists():
-        shutil.rmtree(str(mine), ignore_errors=True)
-        mine.mkdir()
-        shutil.copytree(str(base), str(mine / 'source'), symlinks=True, copy_function=link)
-        run(['git', '-C', mine / 'source', 'checkout-index', '--all', '--force', '--quiet'])
-        (mine / 'copied').touch()
-    step('copy')
-    return json.loads(ready.read_text()), mine / 'source', took
+        env = dict(os.environ, PATH='{}:{}'.format(bin, os.environ['PATH']), CI='true')
+        # The packages come from this computer's own store, which the empty home of the checks would hide.
+        run([bin / 'npx', '--yes', package['packageManager'].split('+')[0], 'install', '--frozen-lockfile', '--prefer-offline'],
+            cwd=str(mine), env=env)
+        step('packages')
+        with (folder / 'prepare.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            run([bin / 'node', 'apps/web/node_modules/playwright/cli.js', 'install', '--only-shell', 'chromium'], cwd=str(mine), env=env)
+        step('browser')
+        return bin
+
+    (folder / 'home').mkdir(exist_ok=True)
+    bin = None
+    if (mine / '.git').exists():
+        try:
+            bin = update()
+        except (RuntimeError, OSError):  # a run that was ended in the middle can leave it in any state
+            shutil.rmtree(str(mine), ignore_errors=True)
+            step('old checkout')
+    if not bin:
+        free = shutil.disk_usage(str(folder)).free / 2 ** 30
+        if free < ROOM:
+            raise RuntimeError('only {:.1f} GB free on the disk, and the checks need {}'.format(free, ROOM))
+        run(['git', 'init', '--quiet', mine])
+        bin = update()
+    return {'bin': str(bin), 'browsers': str(Path.home() / '.cache/ms-playwright')}, mine, took
 
 
 def clean(folder):
-    (folder / 'ready.json').unlink() if (folder / 'ready.json').exists() else None
-    for old in (folder / 'base', folder / 'home', *folder.glob('lane*')):
+    for old in (folder / 'home', *folder.glob('lane*')):
         shutil.rmtree(str(old), ignore_errors=True)
 
 
