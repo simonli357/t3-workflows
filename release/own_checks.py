@@ -145,10 +145,11 @@ class Computer:
 class Checks:
     """What is still to do, who does what, and the results. Every method is called with the lock held."""
 
-    def __init__(self, parts, limit, done):
+    def __init__(self, parts, limit, done, keep=lambda passed: None):
         self.limit, self.results, self.changed = limit, dict(done), threading.Condition()
         self.waiting = sorted((p for p in parts if p not in done), key=lambda p: -needs(p)[0])
         self.parts, self.first, self.runs = parts, {}, []  # first: the failed result of a part that gets its second try
+        self.keep = keep  # called with what has passed so far, for a run that is ended before its end
         self.sizes, self.stopped = [], False  # the memory of every worker that is or may still come
 
     def over(self):
@@ -199,6 +200,7 @@ class Checks:
             pass
         else:
             self.results[part] = {**result, 'computer': computer.name, 'first': self.first.get(part)}
+            self.keep({p: r for p, r in self.results.items() if not r['code']})
             if part in self.waiting:
                 self.waiting.remove(part)
         self.changed.notify_all()
@@ -316,7 +318,13 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
     done = {part: r for part, r in known.get('results', {}).items() if part in parts} if known.get('mark') == mark else {}
     folders_file = out / 'folders.json'
     folders = json.loads(folders_file.read_text()) if folders_file.exists() else {}
-    checks = Checks(parts, limit, done)
+
+    def keep(passed):
+        new = passed_file.with_suffix('.new')
+        new.write_text(json.dumps({'mark': mark, 'results': passed}))
+        new.replace(passed_file)
+
+    checks = Checks(parts, limit, done, keep)
     checks.sizes = [gb for c in computers for gb in c.workers]
 
     def join(computer):
@@ -353,7 +361,6 @@ def check(entries, make_folder, src, commit, base, parts, out, limit, say):
             checks.changed.notify_all()
         for thread in joining:
             thread.join(20)
-    passed_file.write_text(json.dumps({'mark': mark, 'results': {p: r for p, r in checks.results.items() if not r['code']}}))
     shutil.rmtree(results, ignore_errors=True)
     missing = {}
     for number, part in enumerate(parts):

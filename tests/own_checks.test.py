@@ -74,6 +74,13 @@ class ShareTests(unittest.TestCase):
         checks.give(fast, result())
         self.assertEqual(checks.results['knip']['computer'], '1')
 
+    def test_what_passed_is_kept_at_once(self):
+        checks, kept = self.checks(['knip', 'i18n'], [4]), []
+        checks.keep = lambda passed: kept.append(sorted(passed))
+        for _ in range(2):
+            checks.give(checks.take(self.computers[0], 4), result())
+        self.assertEqual(kept, [['knip'], ['i18n', 'knip']])
+
 
 STATION = Path(__file__).resolve().parents[1] / 'release/weekly-checks/station.py'
 
