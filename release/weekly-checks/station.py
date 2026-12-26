@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import random
 import re
 import resource
 import shlex
@@ -273,7 +274,11 @@ def part(folder, source, ready, temporary, order):
            'CHECK_PART': order['part'], 'CHECK_VP': str(source / 'node_modules/.bin/vp'), 'CHECK_RESULTS': str(results),
            'CHECK_CHANGED_TIMEOUT': str(order['seconds'])}
     env.update(order.get('env', {}))
-    code, output = start([ready['bin'] + '/node', 'scripts/check-changed.ts', order['base'], '--compact'], cwd=str(source), env=env)
+    cores = sorted(os.sched_getaffinity(0))
+    # The type checks take more memory with every core they see: as many as on GitHub's machines, which PARTS is measured on.
+    few = random.sample(cores, min(2, len(cores))) if order['part'].startswith('types') else cores
+    code, output = start([ready['bin'] + '/node', 'scripts/check-changed.ts', order['base'], '--compact'], cwd=str(source), env=env,
+                         preexec_fn=lambda: os.sched_setaffinity(0, few))
     files = {file.name: file.read_text(errors='replace')[-2000000:] for file in results.iterdir() if file.suffix in ('.json', '.log')}
     shutil.rmtree(str(results), ignore_errors=True)
     return {'part': order['part'], 'code': code or int(SEEN in output), 'seconds': round(time.time() - started), 'files': files,
