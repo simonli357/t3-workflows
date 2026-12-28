@@ -164,7 +164,7 @@ this computer stops the run as soon as it is built. Each large copy first checks
 On a day when this computer has no room for the build, `upstream.buildOn` names another Linux computer: `name`, `ssh`,
 `folder`, its `queue` for heavy work with `{gb}`, and `gb` (8 without). The commit and these scripts go to its `folder`, the
 packages and the build run there through its queue, and the three archives come back. It needs Git, Python, rsync and, for
-the Windows desktop app, wine: no sign-in and none of our configuration. The checks before the build and both trials after
+the Windows desktop app, wine and libsecret-1-dev: no sign-in and none of our configuration. The checks before the build and both trials after
 it stay here, where the data is. Its folder keeps the packages and the finished steps for the next start.
 
 When everything passes, the first series, rebased, is pushed as `patches/v<new>`, and the build is
