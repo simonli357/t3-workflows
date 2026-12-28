@@ -346,7 +346,7 @@ def check(entries, make_folder, src, commit, base, parts, out, kept, limit, say)
 
     def keep(passed):
         new = passed_file.with_suffix('.new')
-        new.write_text(json.dumps(passed))
+        new.write_text(json.dumps({**known, **passed}))  # also what passed before and is not asked for this time
         new.replace(passed_file)
 
     checks = Checks(parts, limit, done, keep)
