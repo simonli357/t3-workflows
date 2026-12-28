@@ -163,14 +163,18 @@ class Checks:
     def over(self):
         return self.stopped or len(self.results) == len(self.parts) or time.time() > self.limit
 
+    def fits(self, part, gb):
+        return gb >= min(needs(part)[1], max(self.sizes))  # what is too large for all gets the largest worker
+
+    def useful(self, gb):
+        # An unfinished run may still need a retry or replacement. A slow copy of a passed part cannot.
+        return not self.over() and any(p not in self.results and self.fits(p, gb) for p in self.parts)
+
     def take(self, computer, gb):
         """The next part for a free worker, or None when there is nothing left to do."""
-        fit = lambda part: gb >= min(needs(part)[1], max(self.sizes))  # what is too large for all gets the largest worker
-        while not self.over():
-            if not any(fit(part) for part in (*self.waiting, *(run['part'] for run in self.runs))):
-                return None  # nothing left fits this worker: its place in the queue may be what a larger one waits for
+        while self.useful(gb):
             if not computer.alone:
-                fits = [p for p in self.waiting if fit(p)]
+                fits = [p for p in self.waiting if self.fits(p, gb)]
                 found = next((p for p in fits if p not in self.first), None)
                 if not found and fits and not computer.busy:  # a second try runs alone here
                     found = fits[0]
@@ -179,7 +183,7 @@ class Checks:
                     self.waiting.remove(found)
                 elif not self.waiting:
                     slow = [r for r in self.runs if time.time() - r['since'] > needs(r['part'])[0] + 30 and r['computer'] is not computer
-                            and r['part'] not in self.first and fit(r['part'])
+                            and r['part'] not in self.results and r['part'] not in self.first and self.fits(r['part'], gb)
                             and sum(o['part'] == r['part'] for o in self.runs) == 1]
                     found = min(slow, key=lambda r: r['since'])['part'] if slow else None
                 if found:
@@ -240,7 +244,7 @@ def serve(checks, computer, number, gb, base, say):
     """One worker: started through the queue of its computer, and twice more when it is lost while there is work."""
     for wait in (0, 10, 30):
         with checks.changed:
-            if checks.changed.wait_for(checks.over, wait):
+            if checks.changed.wait_for(lambda: not checks.useful(gb), wait):
                 return
         if wait:
             try:
@@ -252,7 +256,7 @@ def serve(checks, computer, number, gb, base, say):
         command = computer.command('python3', station, 'lane', computer.folder, number, *queue, 'python3', station, 'worker', computer.folder, number)
         asked, name = time.time(), f'{computer.name}, worker {number}'
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        threading.Thread(target=watch, args=(checks, process), daemon=True).start()
+        threading.Thread(target=watch, args=(checks, process, gb), daemon=True).start()
         heard = lambda: json.loads(process.stdout.readline() or b'{"lost": "the connection ended"}')
         run = None
         try:
@@ -287,18 +291,18 @@ def serve(checks, computer, number, gb, base, say):
         with checks.changed:
             if run:
                 checks.give(run, None)
-            if checks.over():
+            if not checks.useful(gb):
                 return
         problem = (problem + ' ' + process.stderr.read().decode(errors='replace').replace('\0', '').strip())[-600:]
         computer.said.append(f'worker {number}: {problem}')
         say(f'{name}: lost: {problem}')
 
 
-def watch(checks, process):
+def watch(checks, process, gb):
     """Ends the worker when there is nothing left to do for it, also while it waits in a queue or does a part twice."""
     while process.poll() is None:
         with checks.changed:
-            if checks.over():
+            if not checks.useful(gb):
                 break
             checks.changed.wait(2)
     finish(process)
