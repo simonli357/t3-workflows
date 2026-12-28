@@ -167,6 +167,8 @@ class Checks:
         """The next part for a free worker, or None when there is nothing left to do."""
         fit = lambda part: gb >= min(needs(part)[1], max(self.sizes))  # what is too large for all gets the largest worker
         while not self.over():
+            if not any(fit(part) for part in (*self.waiting, *(run['part'] for run in self.runs))):
+                return None  # nothing left fits this worker: its place in the queue may be what a larger one waits for
             if not computer.alone:
                 fits = [p for p in self.waiting if fit(p)]
                 found = next((p for p in fits if p not in self.first), None)

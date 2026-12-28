@@ -39,6 +39,13 @@ class ShareTests(unittest.TestCase):
         checks = self.checks(['types ChatView'], [5, 4])
         self.assertEqual(checks.take(self.computers[0], 5)['part'], 'types ChatView')
 
+    def test_a_worker_that_nothing_left_fits_gives_its_place_back(self):
+        checks = self.checks(['knip', 'types ChatView'], [8, 6])
+        computer = self.computers[0]
+        checks.give(checks.take(computer, 6), result())
+        self.assertIsNone(checks.take(computer, 6))  # at once: the 8 GB worker may be waiting in the queue for these 6
+        self.assertEqual(checks.take(computer, 8)['part'], 'types ChatView')
+
     def test_the_part_of_a_lost_worker_goes_to_another(self):
         checks = self.checks(['knip'], [4], [4])
         checks.give(checks.take(self.computers[0], 4), None)
