@@ -46,6 +46,39 @@ class ShareTests(unittest.TestCase):
         self.assertIsNone(checks.take(computer, 6))  # at once: the 8 GB worker may be waiting in the queue for these 6
         self.assertEqual(checks.take(computer, 8)['part'], 'types ChatView')
 
+    def test_a_finished_part_still_running_elsewhere_does_not_keep_a_worker(self):
+        checks = self.checks(['knip', 'types ChatView'], [6], [6], [6, 8])
+        slow = checks.take(self.computers[0], 6)
+        slow['since'] -= 1000
+        big = checks.take(self.computers[2], 8)
+        checks.give(checks.take(self.computers[1], 6), result())
+        checks.give(big, None)
+        with patch.object(checks.changed, 'wait', side_effect=AssertionError('waiting for a passed part')):
+            self.assertIsNone(checks.take(self.computers[2], 6))
+
+    def test_a_worker_still_waiting_for_ready_releases_its_queue_place(self):
+        checks = self.checks(['knip', 'types ChatView'], [6, 8], [6])
+        run = checks.take(self.computers[1], 6)
+        closed = threading.Event()
+        with patch('own_checks.subprocess.Popen') as start:
+            lane = start.return_value
+            lane.poll.return_value = None
+            lane.stdin.close.side_effect = closed.set
+
+            def ready():
+                checks.give(run, result())
+                checks.changed.release()
+                try:
+                    self.assertTrue(closed.wait(2), 'lane still holds the queue before ready')
+                finally:
+                    checks.changed.acquire()
+                return b''
+
+            lane.stdout.readline.side_effect = ready
+            own_checks.serve(checks, self.computers[0], 0, 6, 'base', print)
+            start.assert_called_once()
+            self.assertEqual(checks.take(self.computers[0], 8)['part'], 'types ChatView')
+
     def test_the_part_of_a_lost_worker_goes_to_another(self):
         checks = self.checks(['knip'], [4], [4])
         checks.give(checks.take(self.computers[0], 4), None)
