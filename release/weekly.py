@@ -455,6 +455,63 @@ def judge(report, results, where, unfinished):
         raise kind(f"Upstream's checks failed, {where}\n" + '\n'.join(causes))
 
 
+def packages(job, ver):
+    out = job / 'outputs/runtimes'
+    return {'linux': out / f't3-{ver}-linux-x64.tar.gz', 'win': out / f't3-{ver}-win32-x64.zip',
+            'desktop': out / f't3-{ver}-win32-x64-desktop.zip'}
+
+
+def tools(job, src):
+    """What the build runs with: the Node that the source pins, its own packages, and caches in the job."""
+    node = node26(None, job, required_node(src))
+    env = clean_env()
+    env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
+                                     str(Path.home() / '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin']),
+               TMPDIR=str(job / 'tmp'), XDG_CACHE_HOME=str(job / 'cache'), npm_config_cache=str(job / 'cache/npm'),
+               COREPACK_ENABLE_DOWNLOAD_PROMPT='0', CI='1')
+    (job / 'tmp').mkdir(parents=True, exist_ok=True)
+    return env
+
+
+def install_packages(steps, src, env):
+    steps('Installing packages', lambda: run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env, timeout=SLOW),
+          src / 'node_modules')
+
+
+def elsewhere(where, src, job, commit, ver, release_tag):
+    """The packages and the build on another computer, through its queue, for a day when this one has no room
+    (upstream.buildOn: name, ssh, folder, queue with {gb}, and gb, 8 without). It needs only Git, Python and rsync
+    there: the commit and these scripts go to `folder`, and the three packages come back. The folder keeps its
+    packages and what it finished, so a start after a dropped connection goes on there."""
+    host, folder = where['ssh'], where['folder']
+    there = shlex.quote(folder)  # this checkout may be shallow, which a new repository refuses unless told
+    ssh(host, f'mkdir -p {there}/outputs && git init --quiet {there}/repo && git -C {there}/repo config receive.shallowUpdate true')
+    run(['git', '-C', src, 'push', '--quiet', '--force', f'{host}:{folder}/repo', f'{commit}:refs/heads/weekly'], timeout=SLOW)
+    run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{HERE}/', f'{host}:{folder}/release/'])
+    queue = [word.format(gb=where.get('gb', 8)) for word in where['queue']]
+    build = shlex.join([*queue, 'python3', '-B', f'{folder}/release/weekly.py', '--build-here', folder, commit, ver, release_tag])
+    ssh(host, 'bash -o pipefail -c ' + shlex.quote(f'{build} 2>&1 | tee -a {there}/outputs/build.log'),
+        timeout=2 * SLOW)  # its queue starts it when that computer has room
+    files = packages(job, ver)
+    files['linux'].parent.mkdir(parents=True, exist_ok=True)
+    run(['rsync', '-a', '--partial', *[f'{host}:{folder}/outputs/runtimes/{file.name}' for file in files.values()],
+         f"{files['linux'].parent}/"], timeout=SLOW)
+
+
+def build_here(job, commit, ver, release_tag):
+    """What `elsewhere` starts on the other computer: the packages and the build of this commit, in this folder."""
+    src = job / 'repo'
+    (job / 'outputs').mkdir(parents=True, exist_ok=True)
+    with (job / 'build.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # a start after a dropped connection waits for the first and takes what it made
+        steps = Steps(job, {'commit': commit, 'version': ver}, {})
+        run(['git', '-C', src, 'checkout', '--quiet', '--force', '--detach', commit])
+        run(['git', '-C', src, 'clean', '-qfd' if steps.before else '-qfdx', '-e', 'node_modules'])
+        env = tools(job, src)
+        install_packages(steps, src, env)
+        build(steps, src, job, env, ver, release_tag)
+
+
 def build(steps, src, job, env, ver, release_tag):
     """Upstream's own release steps (release.yml, release-desktop.yml) for linux-x64 and win32-x64."""
     out, official = job / 'outputs/runtimes', job / 'downloads/official'
@@ -471,8 +528,10 @@ def build(steps, src, job, env, ver, release_tag):
         shutil.rmtree(official, ignore_errors=True)
         official.mkdir(parents=True)
         names = [f't3-{release_tag[1:]}-linux-x64.tar.gz', f't3-{release_tag[1:]}-win32-x64.zip']
-        run(['gh', 'release', 'download', release_tag, '-R', 'pingdotgg/t3code', '-D', official,
-             '-p', 'SHA256SUMS', *[a for n in names for a in ('-p', n)]], env=env, timeout=SLOW)
+        # Public files, so that a computer without a GitHub sign-in can build too; the sums are checked below.
+        run(['curl', '-fsSL', '--retry', '3', '--remote-name-all',
+             *[f'https://github.com/pingdotgg/t3code/releases/download/{release_tag}/{n}' for n in ('SHA256SUMS', *names)]],
+            cwd=official, env=env, timeout=SLOW)
         sums = {line.split()[-1]: line.split()[0] for line in (official / 'SHA256SUMS').read_text().splitlines() if line.strip()}
         run(['sh', '-c', ' && '.join(f'echo "{sums[n]}  {n}" | sha256sum -c -' for n in names)], cwd=official)
         run(['tar', '-xzf', names[0], '-C', official], cwd=official)
@@ -491,8 +550,7 @@ def build(steps, src, job, env, ver, release_tag):
     steps('Building the server', server, src / 'apps/server/dist/client')
     monitors = {key: official / f't3-{release_tag[1:]}-{key}/resource-monitor' for key in ('linux-x64', 'win32-x64')}
     steps("Downloading upstream's archives", download, *monitors.values())
-    archives = {'linux': out / f't3-{ver}-linux-x64.tar.gz', 'win': out / f't3-{ver}-win32-x64.zip',
-                'desktop': out / f't3-{ver}-win32-x64-desktop.zip'}
+    archives = packages(job, ver)
     steps('Building the Linux runtime', lambda: pack('linux', monitors['linux-x64']), archives['linux'])
     steps('Building the Windows runtime', lambda: pack('win', monitors['win32-x64']), archives['win'])
     steps('Starting the Linux archive', lambda: smoke(src, env, archives['linux'], ver))
@@ -826,22 +884,18 @@ def update(args, cfg, state, report):
         run(['git', '-C', src, 'clean', '-qfd'])
         # Peak need: the build (~6 GiB) and three copies of the compacted database for the trial. When the disk
         # is short, workenv moves older idle jobs to another computer, which can take an hour or more.
+        there = cfg.get('buildOn')  # the computer that builds when this one has no room: see `elsewhere`
         steps('Making room on the disk', lambda: run(
-            ['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '8'], cwd=job, timeout=3 * 3600))
+            ['workenv', 'capacity', '--disk', str(cfg.get('diskGiB', 45)), '--ram', '2' if there else '8'],
+            cwd=job, timeout=3 * 3600))
         # Named after upstream's version and our commit: the runtime folder must differ from a stock
         # install of the same version and from last week's patches on it.
         # The upstream release this build is of: --onto a stable tag builds that release, with its own resource monitor.
         base_release = target_name if re.fullmatch(r'v\d+\.\d+\.\d+', target_name) else release_tag
         ver = base_release[1:] + '+custom.' + report['commit'][:12]
-        node = node26(None, job, required_node(src))
-        env = clean_env()
-        env.update(PATH=os.pathsep.join([str(Path(node).parent), str(src / 'node_modules/.bin'),
-                                         str(Path.home() / '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin']),
-                   TMPDIR=str(job / 'tmp'), XDG_CACHE_HOME=str(job / 'cache'), npm_config_cache=str(job / 'cache/npm'),
-                   COREPACK_ENABLE_DOWNLOAD_PROMPT='0', CI='1')
-        (job / 'tmp').mkdir(exist_ok=True)
-        steps('Installing packages', lambda: run(['pnpm', 'install', '--frozen-lockfile'], cwd=src, env=env, timeout=SLOW),
-              src / 'node_modules')
+        if not there:
+            env = tools(job, src)
+            install_packages(steps, src, env)
         carry_over = None
         if cfg.get('carryOver'):  # "BRANCH:PATH" of the switch's preparation SQL on the patch remote
             branch, file = cfg['carryOver'].split(':', 1)
@@ -850,7 +904,12 @@ def update(args, cfg, state, report):
             carry_over.write_text(git('show', f'FETCH_HEAD:{file}') + '\n')
         if not args.quick:
             steps(CHECKED, lambda: check(cfg, src, job, target, report))
-        archives = build(steps, src, job, env, ver, base_release)
+        if there:
+            report['builtOn'], archives = there['name'], packages(job, ver)
+            steps(f"Building on {there['name']}",
+                  lambda: elsewhere(there, src, job, report['commit'], ver, base_release), *archives.values())
+        else:
+            archives = build(steps, src, job, env, ver, base_release)
         manifest = {'name': 't3', 'version': ver, 'sourceCommit': report['commit'], 'line': 'v2', 'protocol': 2,
                     'upstream': target_name, 'series': report.get('rebased', report['patches'])}
         runtimes = {'linux': runtime_dir(archives['linux'], job / 'outputs/linux', manifest)}
@@ -908,7 +967,15 @@ def main():
     p.add_argument('--check', nargs=2, metavar=('COMMIT', 'BASE'),
                    help="Only run the checks of this commit on our own computers, in the job --job names; the checkout has both")
     p.add_argument('--dry-run', action='store_true', help='With --install: only print the release steps')
+    p.add_argument('--build-here', nargs=4, metavar=('FOLDER', 'COMMIT', 'VERSION', 'RELEASE'),
+                   help='Only the packages and the build of this commit in FOLDER/repo: what upstream.buildOn starts there')
     args = p.parse_args()
+    if args.build_here:  # on a computer that has no configuration of ours
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        try:
+            return build_here(Path(args.build_here[0]), *args.build_here[1:])
+        except Stop as error:
+            sys.exit(str(error))
     cfg = read(CONFIG)['upstream']
     state = state_of(cfg)
     state.mkdir(parents=True, exist_ok=True)

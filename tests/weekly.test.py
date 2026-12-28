@@ -132,7 +132,12 @@ def github(again):
                'PATH': f"{hub / 'branch'}:{os.environ['PATH']}"}
         jobs[part] = 'failure' if check_changed(hub / 'src', env) else 'success'
     (hub / 'jobs').write_text(json.dumps(jobs))
-if me == 'gh' and '/actions/runs' in call or 'check-runs' in call:
+if me == 'ssh' and 'laptop' in args:  # the other computer is this one, with a home of its own
+    far = ' '.join(args[args.index('laptop') + 1:])
+    sys.exit(subprocess.call(far, shell=True, env={**os.environ, 'HOME': str(lab / 'home')}))
+elif me == 'node' and args == ['--version']:
+    print('v26.8.2')
+elif me == 'gh' and '/actions/runs' in call or 'check-runs' in call:
     said, hub = sys.stdout, lab / 'github'
     sys.stdout = sys.stderr
     if 'head_sha=' in call or 'rerun-failed-jobs' in call:
@@ -158,8 +163,8 @@ elif call.startswith('gh auth'):
     print('token')
 elif call.startswith('gh api'):
     print('v0.1.2')
-elif call.startswith('gh release download'):
-    out = Path(option('-D'))
+elif me == 'curl':
+    out = Path('.')
     names = ['t3-0.1.2-linux-x64.tar.gz', 't3-0.1.2-win32-x64.zip']
     for name in names:
         bundle(out / name, name.split('.tar')[0].split('.zip')[0])
@@ -222,7 +227,7 @@ class RunTests(unittest.TestCase):
         (lab / 'tools').mkdir()
         (lab / 'tools/node').write_text(TOOL.replace('LAB', repr(str(lab)), 1))
         (lab / 'tools/node').chmod(0o755)
-        for name in ('gh', 'pnpm', 'workenv', 'vp', 'ssh', 'scp', 'notify-send'):
+        for name in ('gh', 'curl', 'pnpm', 'workenv', 'vp', 'ssh', 'scp', 'notify-send'):
             (lab / 'tools' / name).symlink_to('node')
         self.plan([], {})
         self.up, self.ours = lab / 'upstream', lab / 'ours'
@@ -603,6 +608,35 @@ exit 0
             self.assertEqual(self.count(calls, part), 0, part)
         code, calls = self.weekly()  # with the cause gone it goes on with the packages, not with the checks
         self.assertEqual((code, self.count(calls, 'actions/runs'), len(self.published)), (0, 0, 1))
+
+    def build_on_laptop(self):
+        config = json.loads((self.lab / 'config.json').read_text())
+        config['upstream']['buildOn'] = {'name': 'laptop', 'ssh': 'laptop', 'folder': str(self.lab / 'far'), 'queue': ['env', 'ASKED={gb}']}
+        (self.lab / 'config.json').write_text(json.dumps(config))
+        return self.lab / 'far'
+
+    def test_a_computer_without_room_lets_another_one_build(self):
+        far = self.build_on_laptop()
+        code, calls = self.weekly()
+        self.assertEqual((code, len(self.published)), (0, 1))
+        passed = self.state('weekly.json')
+        job, version = Path(passed['job']), '0.1.2+custom.' + passed['commit'][:12]
+        self.assertEqual(passed['builtOn'], 'laptop')
+        self.assertTrue((far / 'repo/apps/server/dist/client').exists())  # built there, through its queue
+        self.assertEqual(self.count(calls, 'env ASKED=8 python3'), 1)
+        self.assertFalse((job / 'repo/node_modules').exists())  # and nothing of it here
+        self.assertEqual(sorted(f.name for f in (job / 'outputs/runtimes').iterdir()),
+                         [f't3-{version}-{name}' for name in ('linux-x64.tar.gz', 'win32-x64-desktop.zip', 'win32-x64.zip')])
+        self.assertTrue(self.count(calls, 'windows_check'))  # the trials stay with this computer's data
+
+    def test_a_build_asked_for_again_is_only_fetched(self):
+        self.build_on_laptop()
+        self.plan([['windows_check', 'the trial failed', 1]], {})
+        self.assertEqual(self.weekly()[0], 1)
+        for file in (Path(self.state('weekly-failed.json')['job']) / 'outputs/runtimes').iterdir():
+            file.unlink()  # as after a copy that a dropped connection cut
+        code, calls = self.weekly()
+        self.assertEqual((code, self.count(calls, 'env ASKED=8 python3'), self.count(calls, 'build-exe')), (0, 1, 0))
 
     def test_a_taken_port_is_a_passing_problem(self):
         self.plan([['smoke-cli-archive', 'Error: listen EADDRINUSE: address already in use 127.0.0.1:47700', 1]], {})

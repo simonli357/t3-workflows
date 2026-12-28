@@ -161,6 +161,12 @@ names the SQL that prepares both copies the way the switch will; without it both
 each computer's V2 database against it. The Windows desktop app is built too. A package that names a folder of
 this computer stops the run as soon as it is built. Each large copy first checks the free disk space.
 
+On a day when this computer has no room for the build, `upstream.buildOn` names another Linux computer: `name`, `ssh`,
+`folder`, its `queue` for heavy work with `{gb}`, and `gb` (8 without). The commit and these scripts go to its `folder`, the
+packages and the build run there through its queue, and the three archives come back. It needs Git, Python, rsync and, for
+the Windows desktop app, wine: no sign-in and none of our configuration. The checks before the build and both trials after
+it stay here, where the data is. Its folder keeps the packages and the finished steps for the next start.
+
 When everything passes, the first series, rebased, is pushed as `patches/v<new>`, and the build is
 published for other people's computers: a release on the patch remote, and on its `main` this package
 (without what `.gitattributes` keeps back) and the `companion` branch. The one command in the README

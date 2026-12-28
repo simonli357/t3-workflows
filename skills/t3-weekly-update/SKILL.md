@@ -32,6 +32,8 @@ and the companion service is its `companion` branch.
    `T3_WORKFLOWS_CONFIG` pointing at a copy of this computer's `config.json` in your job
    there and `VITEST_MAX_WORKERS=3 NODE_OPTIONS=--max-old-space-size=6144`. Copy the
    job's `outputs/{runtimes,linux,win}` back here before installing.
+   A computer without T3 or our checkout can still do the build alone: name it in
+   `upstream.buildOn` (README) and start the run here; the checks and trials stay here.
 
 ## 2. Fix what stops it
 
