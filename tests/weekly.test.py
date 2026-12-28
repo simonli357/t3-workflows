@@ -596,8 +596,8 @@ exit 0
                 opened.extractall(folder, **({'filter': 'data'} if linux else {}))
                 program = next(Path(folder).rglob('monitor.exe')).read_text()
             self.assertEqual((program[:4], len(program)), ('/t3_', len(f'{job}/repo/apps/server/dist-exe/bin.mjs')))
-        self.assertIn('ignore: ["**/node_modules/.pnpm-workspace-state-v1.json", ...resolveWindowsServerAsarIgnoreGlobs(input.arch)],',
-                      (self.lab / 'desktop').read_text())
+        self.assertIn('ignore: ["**/node_modules/.pnpm-workspace-state-v1.json", "**/node_modules/.modules.yaml", '
+                      '...resolveWindowsServerAsarIgnoreGlobs(input.arch)],', (self.lab / 'desktop').read_text())
 
     def test_a_package_that_names_its_folder_stops_the_run_before_it_is_tried(self):
         with patch.object(weekly, 'unname', lambda *_: None):
