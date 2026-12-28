@@ -600,10 +600,11 @@ def desktop(src, job, env, ver, monitor, wsl_runtime, archive):
     reuse.mkdir(parents=True, exist_ok=True)
     shutil.copy2(next(monitor.rglob('*.exe')), reuse)
     run(['vp', 'run', '--filter', '@t3tools/desktop', 'build'], cwd=src, env=env, timeout=SLOW)
-    # pnpm's note about its last install names the job's folder; upstream leaves it out of its other archives.
+    # pnpm's notes about its last install name the job's folder and the folder of its store; upstream leaves them out of
+    # its other archives.
     globs = 'ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch)'
-    script = adapted(src, 'build-desktop-artifact', (
-        (globs, globs.replace('resolve', '["**/node_modules/.pnpm-workspace-state-v1.json", ...resolve') + ']'),))
+    notes = '"**/node_modules/.pnpm-workspace-state-v1.json", "**/node_modules/.modules.yaml"'
+    script = adapted(src, 'build-desktop-artifact', ((globs, globs.replace('resolve', f'[{notes}, ...resolve') + ']'),))
     run(['node', script, '--platform', 'win', '--target', 'dir', '--arch', 'x64',
          '--build-version', ver, '--skip-build', '--wsl-runtime', wsl_runtime, '--output-dir', job / 'outputs/desktop'],
         cwd=src, env={**env, 'T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR': 'true'}, timeout=SLOW)
