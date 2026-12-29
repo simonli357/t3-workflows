@@ -709,6 +709,12 @@ class Windows:
             if not self.running():
                 return  # closed: there is no process to identify
         self.ps('inspect')
+        # T3 0.1.18 then only hides its window when asked to close, and its server runs on. Windows' sign-out
+        # message ends it at once, without the orderly stop, so nothing here can close it safely.
+        settings = self.home / 'userdata/client-settings.json'
+        if settings.exists() and read(settings).get('keepRunningInTray'):
+            raise RuntimeError('"Keep running in tray" is on, so T3 would not close for the release. '
+                               'Turn it off in T3 (Settings, Labs) and run the release again; nothing was stopped.')
 
     def prepare(self, built, desktop=None):
         if desktop:

@@ -392,6 +392,21 @@ class ReleaseTests(unittest.TestCase):
                    patch.object(release, 'repack', side_effect=lambda old, target, version, dist=None: Path(target).write_text(version))]
         return home, job, args, built, desktop, patches
 
+    def test_windows_refuses_before_any_stop_while_t3_would_only_hide_in_the_tray(self):
+        for on in (False, True):
+            with self.subTest(on=on), tempfile.TemporaryDirectory() as folder:
+                home, job, args, built, desktop, patches = self.windows_desktop(folder, 'v2')
+                (home / 'userdata').mkdir(parents=True, exist_ok=True)
+                (home / 'userdata/client-settings.json').write_text(json.dumps({'keepRunningInTray': on}))
+                controller = release.Windows(home, job, 9000, args.desktop, 5)
+                with patches[0], patches[1], patches[2], patches[3], patches[4]:
+                    if on:
+                        with self.assertRaisesRegex(RuntimeError, 'Keep running in tray.*nothing was stopped'):
+                            controller.inspect()
+                    else:
+                        controller.inspect()
+                self.assertEqual(desktop['state'], 'open')
+
     def test_windows_prepares_at_normal_priority_also_when_it_switches_later(self):
         import ctypes
         kernel, nt = MagicMock(), MagicMock()
