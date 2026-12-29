@@ -16,7 +16,12 @@ try {
   if (!existsSync(transport)) throw new Error(`No companion at ${home}; set T3_COMPANION_HOME.`);
   const input = file ? JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) : {};
   const { local } = await import(pathToFileURL(transport).href);
-  console.log(JSON.stringify(await local(home, "tool", { name, input, session: { threadId } }), null, 2));
+  // The last line names the next call; a companion from before next.mjs has none.
+  const { withNext = (error) => error.message } = await import(pathToFileURL(path.join(home, "bin", "next.mjs")).href).catch(() => ({}));
+  const reply = await local(home, "tool", { name, input, session: { threadId } }).catch((error) => {
+    throw new Error(withNext(error, name));
+  });
+  console.log(JSON.stringify(reply, null, 2));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

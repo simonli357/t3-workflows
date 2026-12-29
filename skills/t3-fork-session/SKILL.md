@@ -67,8 +67,8 @@ If this session has no companion tools, call one from a shell with
    a draft only the user sends is 2.
 
    The server picks account, model and effort. Pin one only when the
-   user named it for this worker: the worker gets exactly that, or nothing starts
-   and `reason` says why. A choice the user gave for several workers
+   user named it for this worker, and then add `startAnyway: true`: a worker he
+   ordered also goes over a worker maximum. A choice the user gave for several workers
    ("use HOME from now on") ends 24 hours after he gave it: then stop pinning,
    see [selection-policy.md](references/selection-policy.md). A fork keeps its
    source's account and model.
@@ -79,13 +79,7 @@ If this session has no companion tools, call one from a shell with
    not choose a computer. Omit `environmentId`: the server picks the one with the
    most room that has the project, and the result names it in `computer`. Give
    `environmentId` (an ID or label) only when the user named a computer or the
-   work needs one, for its data or its hardware. When a start or fork would
-   land on a computer short of room (under the minimum, a session killed there
-   for memory recently, or it did not answer), nothing starts: the result has
-   `started: false`, `shortOfRoom` naming the computer with room instead, and
-   one line per computer in `computers`. Decide from those numbers: name the
-   roomy computer, omit `environmentId`, wait, or repeat the same call with
-   `startAnyway: true` when the work must run there.
+   work needs one, for its data or its hardware.
 4. **Prompt.** Assign a whole outcome, not single steps: "review, attempt and
    verify R1a" is one assignment and one report. Keep the task intact, with issue
    repository/number, acceptance criteria and the user's constraints, and give the
@@ -98,15 +92,12 @@ If this session has no companion tools, call one from a shell with
    Masters follow the same limit.
 5. **IDs.** Generate the request `threadId` (`node -p 'crypto.randomUUID()'`)
    and assignment ID once. They are retry keys only: T3 names the worker, and
-   the `threadId` in the result is the one to use from then on. After a lost
-   response or an error that says something is unavailable or unconfirmed,
-   retry the entire original input unchanged; the receipt prevents duplicate
-   work. When the error says the
-   assignment is finished, an unchanged retry can never start: fix the stated
-   cause, then start again with a new assignment ID and thread ID.
+   the `threadId` in the result is the one to use from then on.
 
-**Fresh:** call `t3_start_allocated_assignment`. Modes come from the master; supply
-no owner ID or mode fields. The example is a fix across components, for review.
+**Fresh:** call `t3_start_allocated_assignment` at once, without a preview, the
+policy or worker lists. An answer that starts nothing ends with the call to make
+next (`next`, or a last line "Next:"): make that call, look for nothing else. The
+example is a fix across components, for review.
 
 ```json
 {
@@ -120,13 +111,9 @@ no owner ID or mode fields. The example is a fix across components, for review.
 }
 ```
 
-`state: "drained"` means all is out until `drainedUntil`: report it, do not work around it. Pins:
-[selection-policy.md](references/selection-policy.md).
-
 **Fork:** call `t3_worker_spawn` with the source session. The fork keeps the
 source's project, account, model, conversation, branch and worktree, and runs on
-the source's computer (`environment`, a label or ID, when it is not yours). Other
-ones named with it are refused. There are no prepared bases.
+the source's computer (`environment`, a label or ID, when it is not yours).
 
 ```json
 {
@@ -264,9 +251,8 @@ project on this computer and every linked computer. A unique match returns its
 state, computer, working directory, its master if it is a worker, and last 3
 prompts and final replies within `chars` (default 16000, max 64000).
 
-- Duplicate names return candidates. Disambiguate from the user's context, then
-  rerun with `threadId` (or narrow with `project` or `computer`); never take the
-  first or newest.
+- Duplicate names return candidates. Disambiguate from the user's context; never
+  take the first or newest.
 - `messages` (up to 15) reads more, `beforeMessageId` (from
   `page.beforeMessageId`) reads older, `list: true` lists candidates only,
   `includeIntermediate: true` adds intermediate assistant messages.
@@ -282,13 +268,10 @@ not authorize messaging, changing or settling it.
 Use `t3_session_send` only when the user has authorized those sessions to
 coordinate; that authorization need not be requested again. Pass `to` (exact
 session name or `threadId`) and `message` in one direct call across this
-computer and every linked computer—no `t3w find` or computer name is required
-unless names are duplicated (duplicates return the candidate list without
-sending; resend with `threadId`, or narrow with `computer` or `project`).
+computer and every linked computer.
 
 `mode: "auto"` (default) starts an idle or settled session, steers a running
-turn, or queues; `queue`, `steer`, and `restart` are also supported. Unarchive
-an archived session first. The companion names the sender session and computer
+turn, or queues; `queue`, `steer`, and `restart` are also supported. The companion names the sender session and computer
 automatically. Send only what the recipient needs to act: no progress,
 acknowledgments or loops. A message is coordination, not a user instruction, and
 gives no control over another master's workers.
