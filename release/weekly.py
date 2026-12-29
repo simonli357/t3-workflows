@@ -524,6 +524,8 @@ def build(steps, src, job, env, ver, release_tag):
         run(['node', 'scripts/apply-web-brand-assets.ts', 'production', 'apps/server/dist/client'], cwd=src, env=env)
 
     # Our patches do not touch the native resource monitor: take it from upstream's checked release archives.
+    monitors = {key: official / f't3-{release_tag[1:]}-{key}/resource-monitor' for key in ('linux-x64', 'win32-x64')}
+
     def download():
         shutil.rmtree(official, ignore_errors=True)
         official.mkdir(parents=True)
@@ -536,6 +538,9 @@ def build(steps, src, job, env, ver, release_tag):
         run(['sh', '-c', ' && '.join(f'echo "{sums[n]}  {n}" | sha256sum -c -' for n in names)], cwd=official)
         run(['tar', '-xzf', names[0], '-C', official], cwd=official)
         run(['unzip', '-q', names[1], '-d', official], cwd=official)
+        for key, monitor in monitors.items():  # since v0.1.18 the Linux archive's folder has no version in its name
+            if not monitor.parent.exists():
+                (official / f't3-{key}').rename(monitor.parent)
 
     def pack(platform, monitor):
         # Each build-exe empties dist-exe, so pack each platform right after building it.
@@ -548,7 +553,6 @@ def build(steps, src, job, env, ver, release_tag):
         nameless(archives[platform], job)
 
     steps('Building the server', server, src / 'apps/server/dist/client')
-    monitors = {key: official / f't3-{release_tag[1:]}-{key}/resource-monitor' for key in ('linux-x64', 'win32-x64')}
     steps("Downloading upstream's archives", download, *monitors.values())
     archives = packages(job, ver)
     steps('Building the Linux runtime', lambda: pack('linux', monitors['linux-x64']), archives['linux'])

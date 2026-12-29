@@ -167,7 +167,8 @@ elif me == 'curl':
     out = Path('.')
     names = ['t3-0.1.2-linux-x64.tar.gz', 't3-0.1.2-win32-x64.zip']
     for name in names:
-        bundle(out / name, name.split('.tar')[0].split('.zip')[0])
+        # as upstream packs them since v0.1.18: the Linux folder has no version in its name
+        bundle(out / name, 't3-linux-x64' if name.endswith('.tar.gz') else name.split('.zip')[0])
     sums = subprocess.run(['sha256sum', *names], cwd=out, capture_output=True, text=True).stdout
     (out / 'SHA256SUMS').write_text(sums)
 elif call.startswith('workenv job') or 'workenv job' in call:
