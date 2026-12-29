@@ -2,8 +2,8 @@
 
 ## Pin what the user chose for this worker
 
-In `t3_start_allocated_assignment`, and in `t3_allocate_account`, which previews
-the same choice without starting anything:
+In `t3_start_allocated_assignment` (`t3_allocate_account` previews the same
+choice, only to answer a question of the user):
 
 - Account: `account`, its instance ID.
 - Model: `model`, the exact model ID, with the table's effort (or the account
@@ -14,10 +14,9 @@ the same choice without starting anything:
   every enabled provider that has a table together, so never add it to steer
   the choice yourself.
 
-A pin is exact and wins over the table, the account pins and Fable mode. When it
-cannot run (drained, not offered, not valid) nothing starts and `reason` says
-why; no other model or effort stands in. `chosen` in the result is what the
-worker runs. Preserve every pin on retries.
+A pin is exact and wins over the table, the account pins and Fable mode; no other
+model or effort stands in. With `startAnyway: true` a pinned account or model also
+goes over a worker maximum, never over a used-up limit or a switched-off account.
 
 ## A pin ends after 24 hours
 
