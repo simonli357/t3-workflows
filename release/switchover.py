@@ -486,7 +486,8 @@ def main(argv=None):
         print('Log: ' + str(log), flush=True)
         done = subprocess.run(['systemd-run', '--user', '--wait', '--collect', '--quiet', '--property=Type=exec',
                                f'--property=StandardOutput=append:{log}', '--property=StandardError=inherit',
-                               '--setenv=PATH=' + os.environ['PATH'], sys.executable, '-B', __file__,
+                               '--setenv=PATH=' + os.environ['PATH'],
+                               '--setenv=T3_PROGRAMS_DONE=' + os.environ.get('T3_PROGRAMS_DONE', ''), sys.executable, '-B', __file__,
                                *(argv or sys.argv[1:]), '--runner'])
         print(''.join(log.read_text().splitlines(True)[-40:]), flush=True)
         sys.exit(done.returncode)
