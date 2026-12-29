@@ -74,18 +74,19 @@ reclaiming.
 ### Prompt
 
 One to three pages. Point to files, branches, PRs and reports instead of pasting
-them. Carry over only instructions the user gave, quoted where wording matters;
-label your own decisions as yours.
+them. The tool puts everything the user typed himself, to you and to the masters
+before you, in front of your prompt, and your prompt under a heading that says it
+does not bind. So do not restate his instructions or turn your own sentences into
+rules: name each decision of yours as yours, with the reason.
 
 ```text
 You are <successor title> (<successor ID>), the new master, taking over from
 <old title> (<old ID>). Its workers are now yours and report to you.
 
 Objective: the user's goal in their words, and what finished means.
-Standing instructions, only as the user gave them: permissions, approvals needed,
-  account/budget rules with expiry (a worker pin ends 24 hours after he gave it:
-  state that time, drop it if it has passed), anything the user ruled out.
-Decisions so far, with reasons, so they are not reopened.
+My decisions so far, each with its reason.
+Pins and permissions with an end: when the user gave them and when they end (a
+  worker pin ends 24 hours after he gave it; drop it if that has passed).
 Workers, one line each: title, ID, environment, account/model, assignment, state,
   next check.
 Peers you coordinate with: title, ID, environment, what they expect.
