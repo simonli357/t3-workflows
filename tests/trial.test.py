@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -84,6 +85,12 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
 
     def test_a_source_made_for_the_trial_becomes_its_database_without_a_second_copy(self):
         self.args.take_source = True
+        with tempfile.TemporaryDirectory() as elsewhere:
+            home = Path(shutil.copytree(self.source, Path(elsewhere) / 'home'))
+            self.args.source_home = str(home)
+            with self.assertRaisesRegex(RuntimeError, 'never a live home'): self.prepare()
+            self.assertTrue((home / 'userdata/state.sqlite').exists())
+        self.args.source_home = str(self.source)
         config = self.prepare()
         self.assertFalse(self.db.exists())
         self.assertFalse((Path(config['generation']) / 'input/userdata/state.sqlite').exists())

@@ -141,6 +141,8 @@ def prepare(args, root):
             raise RuntimeError('prepare requires --source-home, --runtime and --port')
         source, runtime, port = Path(args.source_home).resolve(), Path(args.runtime).resolve(), args.port
     job, source, root = locations(args.job, source, root)
+    if args.take_source and not inside(source, job):
+        raise RuntimeError('--take-source moves the source: it must be a snapshot inside the job, never a live home')
     if not 1024 <= port <= 65535 or port == 3773:
         raise RuntimeError('Use an independent unprivileged trial port (not 3773)')
     built = prebuilt_runtime(runtime)
