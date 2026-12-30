@@ -99,6 +99,10 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
             self.assertEqual(active.execute('select enabled from scheduled_tasks').fetchone()[0], 0)
         self.assertEqual((Path(config['generation']) / 'input/userdata/settings.json').read_text(),
                          '{"privateSetting":"preserve"}')
+        with redirect_stdout(io.StringIO()) as said:  # the weekly run starts and stops it by the command line
+            trial.main(['start', '--job', str(self.job)])
+            trial.main(['stop', '--job', str(self.job)])
+        self.assertIn('"healthy": true', said.getvalue())
         self.args.action = 'refresh'
         with self.assertRaisesRegex(RuntimeError, 'no source to refresh'): trial.prepare(self.args, self.root)
 

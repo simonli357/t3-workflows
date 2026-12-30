@@ -30,13 +30,13 @@ def inside(child, parent):
     return child == parent or parent in child.parents
 
 
-def locations(job, source, root):
+def locations(job, source, root, taken=False):
     job, source, root = (Path(p).resolve() for p in (job, source, root))
     if not job.is_dir() or not inside(root, job) or root == job:
         raise RuntimeError('Trial must be a separate directory inside an existing job')
     if inside(root, source) or inside(source, root):
         raise RuntimeError('Source and trial must not overlap')
-    if not database_name(source):
+    if not taken and not database_name(source):  # a source that prepare took holds no database any more
         raise RuntimeError('Explicit source home must contain userdata/state.sqlite or statev2.sqlite')
     return job, source, root
 
@@ -189,7 +189,8 @@ def prepare(args, root):
     config = {'version': 1, 'sourceHome': str(source), 'job': str(job), 'root': str(root),
               'generation': str(generation), 'home': str(home), 'runtime': str(staged_runtime),
               'runtimeVersion': built['version'], 'sourceCommit': built['commit'], 'port': port,
-              'environmentId': environment, 'runtimeSha256': digest(staged_runtime / 't3')}
+              'environmentId': environment, 'runtimeSha256': digest(staged_runtime / 't3'),
+              **({'sourceTaken': True} if args.take_source else {})}
     receipt = {'generation': stamp, 'sourceHome': str(source), 'inputManifest': str(inputs / 'manifest.json'),
                'isolationChanges': changes, 'activeSettings': settings,
                'inactiveInputs': 'All original settings, secrets, peer identities, provider state, computer and move state are retained only in input.',
@@ -462,7 +463,7 @@ def main(argv=None):
             result = prepare(args, root)
         else:
             config = read(root / 'trial.json')
-            locations(job, config['sourceHome'], root)
+            locations(job, config['sourceHome'], root, config.get('sourceTaken', False))
             if args.action == 'stop':
                 result = stop(root)
             elif args.action == 'status':
