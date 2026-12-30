@@ -652,12 +652,11 @@ def trial(job, runtime, report, carry_over):
     log(f'Snapshot of {live}')
     vacuum(live, source / 'userdata' / live.name)
     size = (source / 'userdata' / live.name).stat().st_size
-    room(job, 2 * size, 'the trial copies')
-    run([*TRIAL, 'prepare', '--job', job, '--source-home', source, '--runtime', runtime,
+    # The snapshot becomes the trial's database: an input copy is only for `trial verify`, which this check
+    # does not run, and three copies of a database of 7 GB did not fit beside the other work on the disk.
+    run([*TRIAL, 'prepare', '--job', job, '--source-home', source, '--take-source', '--runtime', runtime,
          '--port', port], timeout=3600)
     config = read(job / 'trial/trial.json')
-    # The trial keeps an input copy only for `trial verify`, which this check does not run.
-    (Path(config['generation']) / 'input/userdata' / live.name).unlink()
     if carry_over:
         room(job, size, 'the V2 copy')
         # Until the computers switch, the copy is the fork's database, which stock upstream refuses.

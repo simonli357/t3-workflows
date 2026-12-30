@@ -160,6 +160,7 @@ names the SQL that prepares both copies the way the switch will; without it both
 `statev2.sqlite`. The migration ledger the trial ends with goes into the build, and a release checks
 each computer's V2 database against it. The Windows desktop app is built too. A package that names a folder of
 this computer stops the run as soon as it is built. Each large copy first checks the free disk space.
+The Linux trial holds the database once: its snapshot becomes the trial's own database.
 
 On a day when this computer has no room for the build, `upstream.buildOn` names another Linux computer: `name`, `ssh`,
 `folder`, its `queue` for heavy work with `{gb}`, and `gb` (8 without). The commit and these scripts go to its `folder`, the

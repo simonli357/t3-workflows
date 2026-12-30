@@ -82,6 +82,19 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
                 self.assertEqual(active.execute('select count(*) from auth_sessions').fetchone()[0], 0)
             self.assertEqual(db.execute('select count(*) from auth_sessions').fetchone()[0],1)
 
+    def test_a_source_made_for_the_trial_becomes_its_database_without_a_second_copy(self):
+        self.args.take_source = True
+        config = self.prepare()
+        self.assertFalse(self.db.exists())
+        self.assertFalse((Path(config['generation']) / 'input/userdata/state.sqlite').exists())
+        with trial.database(Path(config['home']) / 'userdata/state.sqlite') as active:
+            self.assertEqual(active.execute('select * from history').fetchall(), [('keep me',)])
+            self.assertEqual(active.execute('select enabled from scheduled_tasks').fetchone()[0], 0)
+        self.assertEqual((Path(config['generation']) / 'input/userdata/settings.json').read_text(),
+                         '{"privateSetting":"preserve"}')
+        self.args.action = 'refresh'
+        with self.assertRaisesRegex(RuntimeError, 'no source to refresh'): trial.prepare(self.args, self.root)
+
     def test_refresh_keeps_trial_only_data_and_failed_refresh_keeps_pointer(self):
         first = self.prepare()
         marker = Path(first['home']) / 'unique-trial-data'

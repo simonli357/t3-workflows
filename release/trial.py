@@ -61,8 +61,9 @@ def locked(root):
         yield
 
 
-def snapshot(source, target):
+def snapshot(source, target, take=False):
     """SQLite snapshots include committed WAL. Other inputs are retained as private copies.
+    With `take` the source is itself such a snapshot, made for this trial: its databases are moved.
 
     Symlinks are recorded, never followed into provider homes or other live workspaces.
     SQLite files have independent consistent snapshot times, not a cross-file transaction.
@@ -88,7 +89,9 @@ def snapshot(source, target):
                 continue
             with src.open('rb') as stream:
                 sqlite = stream.read(16) == b'SQLite format 3\0'
-            if sqlite:
+            if sqlite and take:
+                shutil.move(src, dst)
+            elif sqlite:
                 vacuum(src, dst)
             else:
                 shutil.copyfile(src, dst)
@@ -127,6 +130,8 @@ def prepare(args, root):
     previous = read(config_path) if config_path.exists() else None
     if previous and args.action == 'prepare':
         raise RuntimeError('Trial already exists; use explicit refresh to archive and replace it')
+    if args.take_source and args.action != 'prepare':
+        raise RuntimeError('--take-source leaves no source to refresh from')
     if previous and process_alive(root):
         raise RuntimeError('Stop the trial before refresh; its data will be archived, never overwritten')
     if previous:
@@ -148,13 +153,13 @@ def prepare(args, root):
     generation.mkdir(parents=True, mode=0o700)
     # Stage before publishing. A failed refresh keeps both old data and partial new inputs.
     inputs = generation / 'input'
-    manifest = snapshot(source / 'userdata', inputs / 'userdata')
+    manifest = snapshot(source / 'userdata', inputs / 'userdata', args.take_source)
     save(inputs / 'manifest.json', manifest)
     home = generation / 'home'
     userdata = home / 'userdata'
     userdata.mkdir(parents=True, mode=0o700)
     db = database_name(inputs)
-    shutil.copyfile(inputs / 'userdata' / db, userdata / db)
+    (shutil.move if args.take_source else shutil.copyfile)(inputs / 'userdata' / db, userdata / db)
     changes = isolate_database(userdata / db)
     settings = dict(SETTINGS)
     save(userdata / 'settings.json', settings)
@@ -434,6 +439,8 @@ def parser():
     p.add_argument('--job', required=True, help='Existing described workenv job')
     p.add_argument('--trial', help='Defaults to JOB/trial; must be inside JOB')
     p.add_argument('--source-home', help='Explicit read-only V1 source, prepare only')
+    p.add_argument('--take-source', action='store_true', help='The source home is a snapshot made for this trial: '
+                   'its database becomes the trial\'s own, so the disk holds it once, and nothing stays for verify')
     p.add_argument('--runtime', help='Prebuilt V2 runtime for prepare, or optional replacement on explicit refresh')
     p.add_argument('--port', type=int, help='Independent loopback port, prepare only')
     p.add_argument('--ready-seconds', type=float, default=READY_SECONDS)
