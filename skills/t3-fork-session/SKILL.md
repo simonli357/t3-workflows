@@ -134,8 +134,11 @@ worker ID; do not hide it by starting another session or changing account or mod
 
 ## Limits and preferences
 
-A worker limit the user gives you ("at most 3 workers", "1 on TEAM") is yours
-alone: T3 does not store it. Remember it and keep to it.
+When the user types how many workers you may have, or tells you to pause or go on,
+set it with `t3_master_orders` (`limit`, 0 for none; `paused`): T3 enforces it on
+every computer and keeps it through a renewal. Without arguments it shows what holds
+now. Never set it without the user's word. A limit per account ("1 on TEAM") is not
+stored: remember it and keep to it.
 
 A standing preference is set once with `t3_allocation_policy`, never per start.
 Its reply leaves out learned costs and the account list; `detail: true` adds them.
