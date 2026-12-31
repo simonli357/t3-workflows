@@ -45,13 +45,19 @@ T3 starts the successor itself: never create a competing one.
 1. Act on reports that need a decision now, or list them in the prompt.
 2. Write the prompt below to a temporary file.
 3. With one ID from `node -p 'crypto.randomUUID()'` as the retry key, call
-   `t3_orchestrator_handoff` with `threadId` (that ID), `title`, `prompt` (the
-   file's text) and `modelSelection`; `projectId` only for another project of
-   this computer. Use `selfFork: true` only when the user asks to keep the full
-   history: it copies what renewal is meant to shed. After a self-fork, end the
-   turn.
-4. The result's `threadId` is the successor. Your question worker goes to it too,
-   under its name: never start another.
+   `t3_orchestrator_handoff` with `threadId` (that ID), `title` and `prompt` (the
+   file's text). Leave `modelSelection` out: the successor then runs on your own
+   account, model and effort, which you cannot see yourself. When the user named
+   another one, give only that part, for example
+   `{"options": [{"id": "effort", "value": "high"}]}`. If the tool still asks for
+   `modelSelection`, copy it from `t3_thread_configure` called without input.
+   `projectId` only for another project of this computer. Use `selfFork: true`
+   only when the user asks to keep the full history: it copies what renewal is
+   meant to shed. After a self-fork, end the turn.
+4. The result's `threadId` is the successor and `modelSelection` what it runs on.
+   A `note` says that this differs from yours: set it back unless the user named
+   it. Your question worker goes to the successor too, under its name: never
+   start another.
 5. Give the user the successor's title and ID, stop guards that wake this
    session, and end the turn.
 6. When the successor sends its understanding and questions, answer once as it
