@@ -208,9 +208,11 @@ export class T3Client {
     return JSON.parse(text);
   }
 
-  async thread(id) {
-    const detail = await this.rawHttp(`/api/orchestration/threads/${encodeURIComponent(id)}`);
-    return this.protocol === 2 ? normalizeThread(detail) : detail.thread;
+  /** The thread with its newest messages, which is all but `whole` needs: a long session takes a busy server most of a minute. */
+  async thread(id, { whole = false } = {}) {
+    const route = `/api/orchestration/threads/${encodeURIComponent(id)}`;
+    if (this.protocol !== 2) return (await this.rawHttp(route)).thread;
+    return normalizeThread(await this.rawHttp(whole ? route : `${route}/bounded`));
   }
   async dispatch(command) { return this.http("/api/orchestration/dispatch", command); }
   async fork(input) {
@@ -299,7 +301,7 @@ export async function runFork(client, input, emit = () => {}) {
   emit({ phase: input.dryRun ? "dry-run" : "planned", ...plan });
   if (input.dryRun) return plan;
   const messageId = `worker:${plan.threadId}:task`;
-  const existing = shell.threads.some((t) => t.id === plan.threadId) ? await client.thread(plan.threadId) : null;
+  const existing = shell.threads.some((t) => t.id === plan.threadId) ? await client.thread(plan.threadId, { whole: true }) : null;
   requireValue(!existing || existing.projectId === plan.projectId, "This destination belongs to another project.");
   const accepted = existing?.messages.find((m) => m.id === messageId);
   if (accepted) {

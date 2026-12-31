@@ -80,6 +80,16 @@ test("a V2 client maps the V1 routes the scripts call without a connection of it
   assert.deepEqual(calls, ["/api/orchestration/shell", ["orchestration.dispatchCommand", "thread.metadata.update"], ["orchestration.dispatchCommand", "thread.model-selection.set"], ["orchestration.dispatchCommand", "thread.fork"]]);
 });
 
+test("a session is read by its last page; only a retry of a start reads it whole", async () => {
+  const client = new T3Client({ server: "http://127.0.0.1:1", token: "t", timeout: 1 });
+  client.protocol = 2;
+  const calls = [];
+  client.rawHttp = async (route) => { calls.push(route); return { projection: { thread: shellThread({}), runs: [], messages: [], providerSessions: [] } }; };
+  await client.thread("a b");
+  await client.thread("a b", { whole: true });
+  assert.deepEqual(calls, ["/api/orchestration/threads/a%20b/bounded", "/api/orchestration/threads/a%20b"]);
+});
+
 test("a pairing code carries only the scopes its access level needs", () => {
   assert.deepEqual(accessScopes("read-only"), ["orchestration:read"]);
   assert.deepEqual(accessScopes("auto"), ["orchestration:read", "orchestration:operate"]);
