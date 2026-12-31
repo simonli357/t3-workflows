@@ -103,14 +103,18 @@ open.
 
 Asked for a briefing over all masters or all sessions (a schedule may ask for it each
 morning), write one message for one screen, at most about 200 words. Steps 1 and 6 hold:
-the time of the last briefing is in `~/.local/state/report-progress/briefing.md`.
+the time of the last briefing is in `~/.local/state/report-progress/briefing.md`. Writing
+that file is always part of the briefing, also when the request says "read only".
 
 1. List the open workers of every master (`t3_worker_list` with `owner: "any"`; the owners
    are the masters) and the masters without workers that ran since the last briefing
    (`t3_thread_list` per linked computer). Leave out settled and paused ones.
 2. Read only each master's last answers since the last briefing (`t3_session_find` with
    `threadId` and few `messages`). Message nobody, start nothing.
-3. Write, leaving out what is empty:
+3. Take every open question from the state file. It stays under "Needs you" until the user
+   answered it, the master withdrew it or its date passed; look for that in the master's
+   thread. Never drop one because it is older than the last briefing.
+4. Write, leaving out what is empty:
    - **Needs you**: numbered, each with the master, the question in one sentence, the
      recommendation and what happens without an answer. First of all.
    - **Finished**: one line per master: the result the user can use, with its link or file.
@@ -118,3 +122,8 @@ the time of the last briefing is in `~/.local/state/report-progress/briefing.md`
    - **Stands still**: who and why (limit, failure, waits for what).
    Say "reported" for what was not checked. Names of masters as links. No tables, no
    numbers of commits, pull requests or tests.
+5. Count the words without the links; over 200, shorten: join what belongs together, one
+   sentence per line, and leave out running work that needs nothing from the user. Never
+   shorten by dropping a question.
+6. In the state file list every open question with its master, the date it was asked, your
+   recommendation and what happens without an answer.
