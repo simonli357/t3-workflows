@@ -56,6 +56,12 @@ when nothing is visual or nothing is new.
 
 ## 5. Write the report
 
+**Short form**, for "how's it going", "are we done" and the like: at most five lines and
+120 words. What runs now and when it ends; what got finished since the last report; what
+comes next; what it waits for; what the user must decide, with your default. Leave out a
+line that has nothing. The long form below is for `/report-progress` and for a user who
+asks for details or the whole list.
+
 About one page without the pictures, in plain words; longer only when much
 happened. Give enough that the user need not ask "and what does that mean?": for
 each item what changed for them, how it was checked, and what is still wrong or
@@ -92,3 +98,23 @@ changed since the last report one line at most.
 Write to the state file from step 1, replacing its content: the time, the task
 list with each task's status, and one line per item reported as done, running and
 open.
+
+## Briefing over all masters
+
+Asked for a briefing over all masters or all sessions (a schedule may ask for it each
+morning), write one message for one screen, at most about 200 words. Steps 1 and 6 hold:
+the time of the last briefing is in `~/.local/state/report-progress/briefing.md`.
+
+1. List the open workers of every master (`t3_worker_list` with `owner: "any"`; the owners
+   are the masters) and the masters without workers that ran since the last briefing
+   (`t3_thread_list` per linked computer). Leave out settled and paused ones.
+2. Read only each master's last answers since the last briefing (`t3_session_find` with
+   `threadId` and few `messages`). Message nobody, start nothing.
+3. Write, leaving out what is empty:
+   - **Needs you**: numbered, each with the master, the question in one sentence, the
+     recommendation and what happens without an answer. First of all.
+   - **Finished**: one line per master: the result the user can use, with its link or file.
+   - **Running**: one line per master, with the expected end.
+   - **Stands still**: who and why (limit, failure, waits for what).
+   Say "reported" for what was not checked. Names of masters as links. No tables, no
+   numbers of commits, pull requests or tests.
