@@ -44,6 +44,8 @@ it (below), and `t3w release weekly --install JOB --computer NAME` installs that
 with `t3w release --line v2 --prebuilt-runtime DIR` (on Windows also `--desktop-build DIR`). To install a
 checked build by hand, run that command on the computer itself. `--dry-run` prints the steps.
 `--switch-at HH:MM` copies and prepares now and restarts T3 at that time (the computer's own clock).
+`--settings FILE` writes the keys of that JSON object into the computer's `settings.json` while T3 is stopped: a
+setting only the new version knows would not survive the old one.
 
 The release stages the build beside the running server, switches, and checks health. The check fails
 only for a named cause: `unresponsive` (no successful probe for `--unresponsive-seconds`, default 60,

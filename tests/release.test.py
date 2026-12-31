@@ -357,6 +357,22 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(release.activate(args, built, job, {'before': [[1, 'First']]})['status'], 'healthy')
                 self.assertEqual(stops[0], ('old', waited))
 
+    def test_given_settings_are_written_while_the_server_is_stopped_and_the_others_stay(self):
+        with tempfile.TemporaryDirectory() as folder, self.clock():
+            wanted = Path(folder) / 'wanted.json'
+            release.save(wanted, {'newKey': ['a'], 'changed': 2})
+            home, job, args, built = self.activation(folder, [[1, 'First']], ['--isolated', '--merge-settings', str(wanted)])
+            release.save(home / 'runtime/service-state.json', {'protocol': 3, 'activeVersion': 'old'})
+            settings = home / 'userdata/settings.json'
+            release.save(settings, {'kept': True, 'changed': 1})
+            seen = {}
+            Server, answers = self.server(home, job, on_stop=lambda name: seen.setdefault('stop', release.read(settings)),
+                                          on_start=lambda name: seen.setdefault(name, release.read(settings)))
+            with patch.object(release, 'Isolated', Server), answers, patch.object(release, 'health', return_value={}):
+                release.activate(args, built, job, {'before': [[1, 'First']]})
+            self.assertEqual(seen['stop'], {'kept': True, 'changed': 1})
+            self.assertEqual(seen['new'], {'kept': True, 'changed': 2, 'newKey': ['a']})
+
     def windows_desktop(self, folder, wanted, extra=()):
         """The real Windows controller with PowerShell and the desktop process replaced by `desktop`."""
         home, job, args, built = self.activation(folder, wanted, ['--desktop', str(Path(folder) / 'app/T3.exe'), '--close-seconds', '5', *extra])

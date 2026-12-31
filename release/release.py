@@ -860,6 +860,9 @@ def clock_time(text):
 def activate(args, built, job, rehearsal):
     home = Path(args.home).resolve()
     db = live_database(args, home)
+    merge = read(args.merge_settings) if args.merge_settings else None
+    if merge is not None and not isinstance(merge, dict):
+        raise RuntimeError('--merge-settings must name a JSON object')
     state = home / 'runtime/service-state.json'
     previous_state = read(state) if state.exists() else None
     if previous_state is not None and (previous_state.get('protocol') != 3 or previous_state.get('update')):
@@ -905,6 +908,10 @@ def activate(args, built, job, rehearsal):
         # At its start T3 removes every version installed over an hour ago, and this one is the way back.
         if (previous / '.install-complete').exists():
             os.utime(previous / '.install-complete')
+        if merge:
+            # Only now: the version that just stopped would write the file again without a key it does not know.
+            settings = home / 'userdata/settings.json'
+            save(settings, {**(read(settings) if settings.exists() else {}), **merge})
         controller.start(target)
         result = health(args.port, built['version'], args.health_seconds, args.stall_ms, logs, controller.alive,
                         args.ready_seconds, unresponsive_seconds=args.unresponsive_seconds)
@@ -1026,6 +1033,8 @@ def parser():
                    help='Allow the V2 build to replace changed native sidecars in the staging copy')
     p.add_argument('--prebuilt-runtime', help='V2: unpacked runtime the weekly update built and checked')
     p.add_argument('--desktop-build', help='V2 on Windows: unpacked desktop app of the same build')
+    p.add_argument('--merge-settings', metavar='FILE',
+                   help='JSON object whose keys are written into settings.json while T3 is stopped, for the new version to start with')
     p.add_argument('--desktop', default=default_desktop())
     p.add_argument('--dry-run', action='store_true', help='Print real-host steps; no build/install/restart')
     p.add_argument('--isolated', action='store_true', help='Use only an existing copied home under --job; stop owned test process on exit')

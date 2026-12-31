@@ -690,7 +690,7 @@ def windows(computer, archive, ver, report, carry_over):
         raise Stop(f'The Windows runtime did not start on {host} (job {root}):\n' + out[-1500:])
 
 
-def install(cfg, job, names, dry_run, switch_at=None):
+def install(cfg, job, names, dry_run, switch_at=None, settings=None):
     """Release the build a passed run left in its job on the named computers."""
     if unknown := set(names) - {c['name'] for c in cfg['computers']}:
         raise Stop(f'Not in upstream.computers: {", ".join(sorted(unknown))}')
@@ -703,28 +703,30 @@ def install(cfg, job, names, dry_run, switch_at=None):
     if missing := [str(f) for f in (*archives.values(), *runtimes.values()) if not f.exists()]:
         raise Stop('The job has no complete checked build; missing ' + ', '.join(missing))
     release({**cfg, 'computers': [c for c in cfg['computers'] if c['name'] in names]},
-            archives, runtimes, dry_run, {'job': str(job)}, switch_at)
+            archives, runtimes, dry_run, {'job': str(job)}, switch_at, settings)
     log(f'Installed {ver} on {", ".join(names)}' if not dry_run else 'Dry run passed')
 
 
-def release(cfg, archives, runtimes, dry_run, report, switch_at=None):
-    """`t3w release` with the checked runtime on each computer, in order; stop at the first failure."""
+def release(cfg, archives, runtimes, dry_run, report, switch_at=None, settings=None):
+    """`t3w release` with the checked runtime on each computer, in order; stop at the first failure.
+    `settings` is a file with the settings every computer gets while its T3 is stopped."""
     extra = ['--ready-seconds', str(READY_SECONDS), *(['--dry-run'] if dry_run else []),
              *(['--switch-at', switch_at] if switch_at else [])]
+    merged = [settings.resolve()] if settings else []  # on the other computers it lies in the release's job, under this name
     report['release'] = []
     for computer in cfg['computers']:
         name = computer['name']
         if not computer.get('ssh'):
             run([sys.executable, HERE / 'release.py', '--line', 'v2', '--prebuilt-runtime', runtimes['linux'],
-                 '--job', report['job'], *extra],
+                 '--job', report['job'], *extra, *(['--merge-settings', merged[0]] if merged else [])],
                 timeout=7200)
         elif not computer.get('windows'):
             root = remote_job(computer, 'T3 weekly update release')
-            copy([archives['linux'], runtimes['linux'] / 'package.json'], f'{computer["ssh"]}:{root}/')
+            copy([archives['linux'], runtimes['linux'] / 'package.json', *merged], f'{computer["ssh"]}:{root}/')
             folder = runtimes['linux'].name
             ssh(computer['ssh'], f'cd {root} && tar -xzf {archives["linux"].name} && mv package.json {folder}/ && '
                 f'node ~/t3-workflows/bin/t3w.mjs release --line v2 --prebuilt-runtime {root}/{folder} --job {root} '
-                + ' '.join(extra), timeout=7200)
+                + ' '.join(extra + [f'--merge-settings {root}/{f.name}' for f in merged]), timeout=7200)
         else:
             # A Windows release needs the signed-in desktop session: weekly-release.ps1 runs it as an interactive task.
             root = remote_job(computer, 'T3 weekly update release')
@@ -736,10 +738,11 @@ def release(cfg, archives, runtimes, dry_run, report, switch_at=None):
                               f'move /y package.json "{runtimes["win"].name}\\package.json" >nul\r\n'
                               f'node "%USERPROFILE%\\t3-workflows\\bin\\t3w.mjs" release --line v2 --prebuilt-runtime'
                               f' "%~dp0{runtimes["win"].name}" --desktop-build "%~dp0desktop" --job "{root}" {" ".join(extra)}'
+                              + ''.join(f' --merge-settings "%~dp0{f.name}"' for f in merged) +
                               ' > release.log 2>&1\r\n'
                               # A digit right before >> would name a handle; the space keeps it text.
                               'echo exit=%ERRORLEVEL% >> release.log\r\n')
-            copy([script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json'], f'{host}:{remote}/')
+            copy([script, HERE / 'weekly-release.ps1', runtimes['win'] / 'package.json', *merged], f'{host}:{remote}/')
             for archive, file in (('win', 'runtime.zip'), ('desktop', 'desktop.zip')):
                 copy([archives[archive]], f'{host}:{remote}/{file}')
             ssh(host, f'powershell -NoProfile -ExecutionPolicy Bypass -File "{root}\\weekly-release.ps1" -Task {task}')
@@ -971,6 +974,8 @@ def main():
     p.add_argument('--install', type=Path, metavar='JOB', help='Release the checked build in this job instead of building')
     p.add_argument('--computer', action='append', help='With --install: a name in upstream.computers (repeatable)')
     p.add_argument('--switch-at', metavar='HH:MM', help='With --install: copy and prepare now, restart T3 at this time today')
+    p.add_argument('--settings', type=Path, metavar='FILE',
+                   help='With --install: JSON object written into settings.json of each computer while its T3 is stopped')
     p.add_argument('--publish', type=Path, metavar='JOB', help='Only publish the build in this job for other people')
     p.add_argument('--check', nargs=2, metavar=('COMMIT', 'BASE'),
                    help="Only run the checks of this commit on our own computers, in the job --job names; the checkout has both")
@@ -1004,7 +1009,7 @@ def main():
             p.error('--install needs --computer NAME')
         try:
             if args.install:
-                return install(cfg, args.install, args.computer, args.dry_run, args.switch_at)
+                return install(cfg, args.install, args.computer, args.dry_run, args.switch_at, args.settings)
             publish(cfg, args.publish)
             return record(state, args.publish)
         except Stop as error:
