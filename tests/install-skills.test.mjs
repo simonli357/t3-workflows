@@ -34,7 +34,7 @@ test("the installer links every skill into each account home, verifies it, and t
 });
 
 test("the task-list skill is short and has the name and description a session finds it by", () => {
-  const text = readFileSync(path.join(root, "skills", "task-list", "SKILL.md"), "utf8");
+  const text = readFileSync(path.join(root, "skills", "task-list", "SKILL.md"), "utf8").replaceAll("\r\n", "\n");
   assert.match(text, /^---\nname: task-list\ndescription: .{50,}\n---\n/);
   assert.ok(text.split("\n").length <= 60);
 });
