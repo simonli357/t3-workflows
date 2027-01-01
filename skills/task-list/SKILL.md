@@ -43,10 +43,10 @@ that matters a little more. Never correct points by a wrong estimate.
 - The user wants something new: `set` it before you start a worker, and give its id as `task` to
   `t3_start_allocated_assignment` or `t3_worker_send`.
 - An estimate, a date or what it waits for changes: `set` with its `id` and only what changed.
-- The user has the result: `done` with its id. It also ends by itself when its last worker is settled
-  and none of its steps runs or waits; a new worker opens it again.
-- The answer names tasks you have not touched for a day: end or correct each; its `id` alone in `set`
-  says that all of it is still right.
+- The user has the result: `done` with its id. It also ends by itself when its workers are settled, each
+  reported its work done, and none of its steps runs or waits; a new worker opens it again.
+- The answer names tasks untouched for a day or left by workers that reported no result: end or correct
+  each; its `id` alone in `set` says that all of it is still right.
 - Heavy steps: `heavy --task ID ...`, above all over SSH, where a step does not know its session.
 
 ## The user says earlier, later or stop
