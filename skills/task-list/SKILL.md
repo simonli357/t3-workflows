@@ -17,16 +17,12 @@ Add no other text than what the user must decide or know. Never type the list ou
 
 ## Write a task
 
-A task is a result the user wants, in the user's own words. A worker, a step of a queue or a way of
-working is never one. Each line is the part the user knows, then what is done to it:
-
-- part `Map window`, what `open large maps without a pause`
-- not "loader fix", not "issue 412", never a worker's name
-
-The user reads the line without having read anything else: if it needs an explanation, write it again.
+Write the result the user wants in their words. Never list a worker or a queue step.
+Start with the part they know, then the action, e.g. part `Map window`, what `open large maps without a pause`.
 
 | Field | Meaning |
 | --- | --- |
+| `team` | Use the short name shown in the list to add or move a task to another team |
 | `hours` | The work that is left, as the computers need it |
 | `gb`, `cores`, `diskGb`, `card` | The most memory, processors and disk it takes on one computer at once, and whether it needs the graphics card |
 | `group` | Tasks that matter equally much; a name stands for one group over all projects |
@@ -34,9 +30,13 @@ The user reads the line without having read anything else: if it needs an explan
 | `waitsFor`, `othersWait` | Tasks that must be done before it; somebody outside the list waits for it |
 | `steps` | Words that only its steps in the heavy queues have in their name, folder or command |
 
+Writing, reading, planning and mail use **0 GB and 0 cores**. If an estimate is unknown, say so
+instead of entering 1. With both zero and no graphics card, a task is **light** regardless of disk.
+Start light tasks immediately alongside other work, without waiting for list order, memory or the
+heavy queue. Only `waitsFor` can delay them.
+
 **Points** put the list in order: importance, more when the date is near or something waits for the
-task, less when it is long or takes much of a computer. So nine short tasks can come before a long one
-that matters a little more. Never correct points by a wrong estimate.
+task, less when it is long or takes much of a computer. Never correct points by a wrong estimate.
 
 ## Keep it true (masters)
 
