@@ -17,7 +17,7 @@ Add no other text than what the user must decide or know. Never type the list ou
 
 ## Write a task
 
-Write the result the user wants in their words. Never list a worker or a queue step.
+Write the result the user wants in their words, never a worker or a queue step. They read it without having read anything else: if it needs an explanation, write it again.
 Start with the part they know, then the action, e.g. part `Map window`, what `open large maps without a pause`.
 
 | Field | Meaning |
