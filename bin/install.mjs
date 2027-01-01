@@ -43,11 +43,11 @@ function link(target, source, directory = true) {
 for (const target of targets) {
   const dest = path.join(target,"t3-fork-session");
   link(dest,path.join(root,"skills","t3-fork-session"));
-  if(remove) {link(path.join(target,"report-progress"),path.join(root,"skills","report-progress"));continue;}
+  if(remove) {for(const name of ["report-progress","task-list"]) link(path.join(target,name),path.join(root,"skills",name));continue;}
   for(const name of ["SKILL.md","scripts/config.mjs","scripts/fork-session.mjs","scripts/report-stats.mjs"])
     if(!readFileSync(path.join(dest,name),"utf8").trim()) throw new Error(`Empty installed file: ${dest}/${name}`);
   console.log(`${check ? "Verified" : "Installed"} ${dest}`);
-  for(const name of ["report-progress","t3-weekly-update"].filter((name)=>existsSync(path.join(root,"skills",name)))) {
+  for(const name of ["report-progress","t3-weekly-update","task-list"].filter((name)=>existsSync(path.join(root,"skills",name)))) {
     const skill = path.join(target,name);
     link(skill,path.join(root,"skills",name));
     if(!readFileSync(path.join(skill,"SKILL.md"),"utf8").trim()) throw new Error(`Empty installed file: ${skill}/SKILL.md`);
