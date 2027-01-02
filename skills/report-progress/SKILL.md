@@ -59,12 +59,23 @@ Do not answer from memory; check each item you will state.
 
 ## 4. Pictures and videos
 
-When a result is visual (a cloud, a view of the app, a render, a recording), copy
-its newest pictures or video to this computer, look at them yourself, and embed
-three to six with absolute paths, each with one line saying what it shows and any
-defect visible in it. Prefer a picture next to its reference (photograph, before).
-Say which result on disk is the current best and give its path. Skip this section
-when nothing is visual or nothing is new.
+The user wants to see the work, so always look for pictures and videos, also when nobody
+made them for this report: in the evidence folders, in pull requests and issues, in the
+workers' reports, and on the computers where tests, simulators and apps ran. Search by time
+(`find ... -newermt`) for png, jpg, gif, mp4, webm and mkv.
+
+- Copy what you use to this computer, into a folder that stays. Open every picture and, of a
+  video, a few frames, before you embed it: it must show what you say it shows.
+- Embed them in the message with absolute paths as `![what it shows](/path/file.png)`; a
+  video is embedded the same way, as mp4. A path in the text is not enough.
+- Put each one beside the change or defect it shows, with one line that says what to look
+  at, and any defect visible in it. Prefer before beside after, or the result beside a
+  photograph. Three to eight in a thorough report, and a video before a still when motion
+  is the point (a robot driving, an app in use).
+- A visual result without a picture: make one from the recording or the result if that takes
+  a few minutes (a plan view, a chart of the figures, a short clip). Otherwise say that there
+  is none, and have the next run filmed.
+- Say which result on disk is the current best and give its path.
 
 ## 5. Write the report
 
@@ -102,7 +113,7 @@ steps either. An issue or pull request number may follow an item, never stand fo
 
 Leave out a part that has nothing, but not parts 5 and 6. Say "reported by a worker, not
 checked" where that is so. A table fits figures side by side; explanations are text. Put
-each picture beside the part it shows.
+each picture and video beside the part it shows.
 
 Before sending, read it as the user: for each change, would they ask "how does it work?",
 "how do you know?" or "is that on the machine now?" Answer it in the text.
