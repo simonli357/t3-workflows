@@ -1,6 +1,6 @@
 ---
 name: report-progress
-description: Give the user a progress report - what was done since the last report, what is running now, what is not done or not started, blockers and decisions needed - with pictures or videos embedded where the work is visual. Use when the user types /report-progress or "report progress", or asks what is going on, what was done, or what is left.
+description: Give the user a thorough progress report - what changed and how each new method works, the decisions made and why, results with numbers, new findings, defects and mistakes, what runs now and the plan - with pictures or videos embedded where the work is visual. Use when the user types /report-progress, "report progress" or "progress since 3 AM", or asks what was done, what changed, what got fixed, what is going on or what is left.
 ---
 
 # Report progress
@@ -12,8 +12,12 @@ worker to ask for status.
 
 Run `date -u`. The last report's time and items are in
 `~/.local/state/report-progress/<session id>.md` (`$CLAUDE_CODE_SESSION_ID`, or
-`$CODEX_THREAD_ID`). With no file, report since this session started or took over
-from its predecessor, and say which.
+`$CODEX_THREAD_ID`). A time the user names ("since 3 AM") goes before it. With neither,
+report since this session started or took over from its predecessor, and say which.
+
+Then read everything from that time on, not its headings: the work log or state notes
+in full, every merged change's own description, and the worker reports. What was said in
+chat counts as known to the user only when they answered it.
 
 ## 2. List the user's tasks
 
@@ -32,6 +36,14 @@ explains a task's status (for example "paused by you").
 ## 3. Collect the facts now
 
 Do not answer from memory; check each item you will state.
+
+- **Every area:** list the areas the user has asked about (for a robot: position finding,
+  map, people, route, driving, glass, installs, simulator). Each one is in the report, also
+  when nothing happened in it or when it got worse. Look up the problems the user was last
+  told about, and say for each one whether it is cured, better, unchanged or not started.
+- **Every big change:** read how it works, until you can explain it without its file names.
+  A big change is a new or replaced algorithm, a removed part, a changed default, a design
+  the user discussed, or a decision between two ways.
 
 - **Each task from step 2:** its status and the fact that proves it.
 
@@ -56,48 +68,54 @@ when nothing is visual or nothing is new.
 
 ## 5. Write the report
 
-**Short form**, for "how's it going", "are we done" and the like: at most five lines and
-120 words. What runs now and when it ends; what got finished since the last report; what
-comes next; what it waits for; what the user must decide, with your default. Leave out a
-line that has nothing. The long form below is for `/report-progress` and for a user who
-asks for details or the whole list.
+**The thorough form is the default.** The limits on answer length in the global
+instructions do not hold for it. Its length follows from what happened: a day with many
+changes takes two to three pages, a quiet hour half a page. Plain words, each term
+explained at its first use, headings and short paragraphs. Never one vague sentence for a
+change that took hours; never a list of file names, numbers of pull requests or internal
+steps either. An issue or pull request number may follow an item, never stand for it.
 
-About one page without the pictures, in plain words; longer only when much
-happened. Give enough that the user need not ask "and what does that mean?": for
-each item what changed for them, how it was checked, and what is still wrong or
-missing in it. Depth means more facts about the result, not internal steps, file
-names or a log of the work. Name each item by what it is; an issue or pull
-request number may follow it as a reference, never stand alone.
+1. **Where it stands**: two to four sentences. The overall state, what matters most of
+   what changed, and where it runs: installed, merged, only in a simulator, or only replayed.
+2. **Big changes and decisions**: one heading each, the most important first. For each:
+   - *What was wrong before*, with the example that showed it.
+   - *What we decided*, what else was considered and why that lost. Say who decided.
+   - *How it works*: three to six sentences that let the user explain it to somebody else:
+     what goes in, what is done with it step by step, what comes out, and why this is
+     better than what was there. Name the published method if it is one.
+   - *Result*: the figures before and after, how many cases, and how it was tested.
+   - *What got worse or is not proven.* Write it also when the change is kept.
+3. **Smaller fixes**: one line each, with the effect the user notices.
+4. **New findings**: what we now know and did not know before, with its cause, and
+   whether the cause is proven or suspected.
+5. **Mistakes and corrections**: what we broke, believed or told the user wrongly, how it
+   came out, and what was done. Include changes that were merged and taken out again.
+   Never leave this out to look better; write "none found" only after looking.
+6. **Defects still open**: each with how often or how badly it happens, whether the
+   installed version has it, who works on it and since when, or that nobody does.
+7. **Tests**: what was run, how many, passed and failed, and what the tests cannot show.
+8. **The plan**: what runs now and when it ends, then the next steps in order with times,
+   and what could stop them. Then the tasks of step 2 that are not named yet, one line each
+   with `Done`, `In progress`, `Blocked` or `Not started`.
+9. **From you**: only what the user must decide or do and can do from where they are, each
+   with your recommendation and what happens until then. Leave it out when empty.
 
-1. Two or three opening sentences: the overall state, what changed most since the
-   last report, and whether the user has to do anything.
-2. **Your tasks**: a table with one row per task from step 2: the task, its status
-   (`Done`, `In progress`, `Blocked`, `Not started`), and why in one to three sentences: what
-   proves it done, what is running and when it should finish, what blocks it and
-   who can unblock it, or what it waits for. Never mark a task done that was not
-   verified; say "reported by a worker, not checked" when that is the case.
-3. **Done since `<time>`**: two to four sentences per outcome: what the user can now
-   do or see, the number before and after or the check that proves it, and its known
-   limits. Group small ones in one line.
-4. **Running now**: for each item what it will give the user, how far it is, what is
-   left, on which computer, and the expected finish.
-5. **Not done or not started**: one or two sentences each: what is missing, what it
-   waits for, and when it goes on.
-6. **What comes next**: the next two to four results in order, with their dates, and
-   what could delay them.
-7. **Blockers and decisions for you**: only what the user must act on, each with your
-   recommendation and what happens until they answer; leave the heading out when
-   there is none.
+Leave out a part that has nothing, but not parts 5 and 6. Say "reported by a worker, not
+checked" where that is so. A table fits figures side by side; explanations are text. Put
+each picture beside the part it shows.
 
-Do not repeat in sections 3 to 6 what the task table already says. Mark what you
-verified yourself and what a worker only reported. Give an item that has not
-changed since the last report one line at most.
+Before sending, read it as the user: for each change, would they ask "how does it work?",
+"how do you know?" or "is that on the machine now?" Answer it in the text.
+
+**The short form** is only for a question in passing, such as "how's it going" or "are we
+done": at most five lines and 120 words. What runs now and when it ends, what got finished,
+what comes next, what it waits for, what the user must decide.
 
 ## 6. Remember this report
 
 Write to the state file from step 1, replacing its content: the time, the task
 list with each task's status, and one line per item reported as done, running and
-open.
+open. Note also what the user said was missing, and put it in the next report.
 
 ## Briefing over all masters
 
